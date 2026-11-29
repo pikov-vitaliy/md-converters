@@ -39,10 +39,10 @@ jobs:
         run: uv sync --frozen --python ${{ matrix.python-version }}
 
       - name: Compile check
-        run: uv run --frozen python -m py_compile convert_to_md.py gui_server.py tools/supply_chain_report.py
+        run: uv run --frozen python -m py_compile convert_to_md.py gui_server.py md_i18n.py tools/supply_chain_report.py tools/i18n_check.py
 
       - name: Lint (ruff)
-        run: uv run --frozen ruff check convert_to_md.py tests tools
+        run: uv run --frozen ruff check convert_to_md.py md_i18n.py tests tools
 
       - name: Unit tests
         run: uv run --frozen pytest -q
@@ -148,8 +148,10 @@ jobs:
       - name: Lint (ruff + gui)
         run: uv run --frozen ruff check gui_server.py tests/test_gui.py
 
+      # Сюда – каждый файл тестов с importorskip("fastapi"): в smoke и
+      # smoke-windows экстры gui нет, и там такие файлы пропускаются.
       - name: GUI tests
-        run: uv run --frozen pytest tests/test_gui.py -q --tb=short
+        run: uv run --frozen pytest tests/test_gui.py tests/test_i18n_gui.py -q --tb=short
 
   supply-chain:
     runs-on: ubuntu-latest

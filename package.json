@@ -1,7 +1,7 @@
 {
   "name": "md-converters",
-  "version": "2.0.3",
-  "description": "Конвертация документов (PDF, Word, Excel, PowerPoint, HTML и др.) в Markdown: Web-GUI и команда md-converters",
+  "version": "2.1.0",
+  "description": "Convert documents (PDF, Word, Excel, PowerPoint, HTML and more) to Markdown: a web GUI and the md-converters command",
   "bin": {
     "md-converters": "npm/cli.js"
   },

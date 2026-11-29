@@ -17,15 +17,22 @@ Web-GUI, архивов и PDF-таблиц, и утверждал, что ре�
 
 - Рабочая копия — `V:\md-converters`, ветка `main`, репозиторий
   **публичный**. Git-операции: `git -C "V:\md-converters" ...`.
-- Язык проекта — русский: интерфейс, README, комментарии, коммиты.
+- Языки (с 2.1.0): интерфейс, сообщения и README – английский по
+  умолчанию, русский включается переключателем. Новая строка для
+  пользователя пишется сразу на двух языках: в Python – каталог `_RU`
+  своего модуля (`md_i18n.py`), в окне – словарь `I18N` в
+  `gui_static/index.html`, в `npm/cli.js` – пара `t(en, ru)`, в
+  `install.ps1` – `Select-Lang`.
+  Подробно – CLAUDE.md, «Языковая политика». Комментарии в коде и
+  коммиты – по-русски.
 - `convert_to_md.py` — всё ядро конвертации (CLI `tomd` / `pdf2md` /
   `html2md`). `gui_server.py` + `gui_static/` — Web-GUI, слой ПОВЕРХ
   ядра, опциональная зависимость `[gui]`.
 - Длина строк в `.py` — **≤ 79 символов** (ruff E501 в CI).
 - Проверки перед коммитом (тот же набор, что гоняет CI):
   `uv lock --check` ; `uv run --frozen --extra gui ruff check
-  convert_to_md.py gui_server.py tests tools` ; `uv run --frozen
-  --extra gui pytest -q`.
+  convert_to_md.py gui_server.py md_i18n.py tests tools` ; `uv run
+  --frozen --extra gui pytest -q` (в нём и `tools/i18n_check.py`).
 - Контракт фронтенда GUI (id элементов, поля SSE-событий) —
   `docs/gui-contract.md`; менять разметку, не сверившись с ним, нельзя.
 - Коммиты заканчиваются строкой соавтора с ИМЕНЕМ ТЕКУЩЕЙ МОДЕЛИ:

@@ -4,7 +4,8 @@
 [MarkItDown](https://github.com/microsoft/markitdown): PDF, HTML, Word,
 Excel, PowerPoint, CSV, JSON, XML, EPUB, Outlook `.msg`, Jupyter,
 архивы, веб-страницы по URL. Команда `tomd` + Web-GUI (`tomd-gui`).
-Язык проекта — русский: интерфейс, README, комментарии, коммиты.
+Интерфейс, сообщения и README – английский по умолчанию, русский –
+переключателем (с 2.1.0); комментарии и коммиты – по-русски.
 Пользователь: Виталий Пиков (vitaliy@pikov.com), DevSecOps; конвертирует
 отчёты (SBOM, уязвимости, ГОСТ/РБПО) в базу знаний.
 
@@ -35,8 +36,10 @@ Excel, PowerPoint, CSV, JSON, XML, EPUB, Outlook `.msg`, Jupyter,
 - Строки `.py` ≤ 79 символов (ruff E501). Комментарии — про «почему».
 - Проверки перед коммитом (тот же набор, что CI):
   `uv lock --check && uv run --frozen --extra gui ruff check
-  convert_to_md.py gui_server.py tests tools && uv run --frozen
-  --extra gui pytest -q`.
+  convert_to_md.py gui_server.py md_i18n.py tests tools && uv run
+  --frozen --extra gui pytest -q`. Каталоги переводов сверяет
+  `tests/test_i18n_catalogs.py` (он же запускает
+  `tools/i18n_check.py`).
 - Команды `tomd`/`pdf2md`/`html2md`/`tomd-gui` (PATH), функции
   профиля PowerShell и `.venv` — ВСЕ исполняют живой код репозитория
   (2026-08-29 оба системных Python переведены на `pip install -e`).
@@ -46,6 +49,33 @@ Excel, PowerPoint, CSV, JSON, XML, EPUB, Outlook `.msg`, Jupyter,
   модели: `Co-Authored-By: Claude <модель> <noreply@anthropic.com>`.
   Push в `main` разрешён; в конце правок `git status -sb` должен
   показывать `## main...origin/main` без расхождений.
+
+## Языковая политика (с 2.1.0)
+
+- Всё, что видит пользователь, – окно, сообщения команд, тексты,
+  которые ядро вставляет в `.md`, README и docs/gui-guide.md, – по
+  умолчанию на английском. Русский включают флаг `--lang ru` у
+  `tomd`, `md-converters` и `tomd-gui`, `-Lang ru` у `install.ps1`,
+  переменная окружения `MD_CONVERTERS_LANG=ru` или кнопка RU рядом с
+  кнопкой темы в окне; явный выбор главнее переменной. Окно –
+  docs/gui-contract.md, п. 9.
+- Где лежат строки. Python – `md_i18n.py`: каждый модуль держит свой
+  каталог `_RU = {английский шаблон дословно: русский вариант}` и
+  `tr = md_i18n.translator(_RU)`. Подстановки именованные:
+  `tr("Converting {name} ...", name=path.name)`; литеральные `{ }` в
+  шаблоне с подстановками удваиваются. Окно – словарь `I18N` (`en` и
+  `ru`) в `gui_static/index.html` и атрибуты `data-i18n*` в разметке
+  (docs/gui-contract.md, п. 9). Обёртка npm – пары `t(en, ru)` в
+  `npm/cli.js`, установщик – пары `Select-Lang "en" "ru"` в
+  `install.ps1`.
+- Новая строка для пользователя добавляется сразу на двух языках.
+  Английский текст существующих сообщений без нужды не менять: на него
+  опираются тесты и пользователи. Каталоги сверяет
+  `tools/i18n_check.py`.
+- README.md и docs/gui-guide.md – сначала английская часть, затем
+  русская (якоря `#english` и `#русский`). Правка одной части – правка
+  и другой, иначе они разойдутся.
+- Комментарии в коде и коммиты – по-русски, как раньше.
 
 ## Не чинить заново (проверено и отклонено)
 

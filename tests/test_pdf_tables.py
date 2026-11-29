@@ -896,7 +896,9 @@ def test_pdf_images_extracted(tmp_path):
     Image.new("RGB", (24, 24), (200, 50, 50)).save(str(p), "PDF")
     md = c._pdf_images_markdown(p)
     assert "data:image/png;base64," in md
-    assert "Картинки страницы 1" in md
+    # Язык по умолчанию английский; русский вариант секции проверяет
+    # test_i18n_core.py::test_pdf_images_section_follows_language.
+    assert "Images from page 1" in md
 
 
 def test_pdf_images_empty_on_missing(tmp_path):

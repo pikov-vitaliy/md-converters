@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en" data-default-lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -12,6 +12,30 @@
       if (s && s.until > Date.now() && (s.theme === "dark" || s.theme === "light")) t = s.theme;
     } catch (e) {}
     document.documentElement.setAttribute("data-theme", t);
+  })();
+</script>
+<script id="langBoot">
+  // Язык окна ставится до отрисовки: выбор кнопкой (localStorage
+  // "mdc-lang"), иначе язык сервера (атрибут на <html>, его подставляет
+  // сервер), иначе английский. Принимаются только en и ru.
+  (function () {
+    var root = document.documentElement, lang = null;
+    try {
+      lang = localStorage.getItem("mdc-lang");
+    } catch (e) {}
+    if (lang !== "en" && lang !== "ru")
+      lang = root.getAttribute("data-default-lang") === "ru" ? "ru" : "en";
+    root.setAttribute("lang", lang);
+    // Разметка написана по-английски, русский текст подставляет скрипт
+    // сразу после неё. До этого страница скрыта, чтобы не мелькал
+    // английский. Снятие класса записано здесь же: если тот скрипт
+    // упадёт, страница всё равно покажется (по-английски).
+    if (lang !== "en") {
+      root.classList.add("i18n-pending");
+      document.addEventListener("DOMContentLoaded", function () {
+        root.classList.remove("i18n-pending");
+      });
+    }
   })();
 </script>
 <style>
@@ -168,7 +192,8 @@
 
   /* ---------- results (классы создаются динамически в JS — renderRow/addResult) ---------- */
   #results{display:flex; flex-direction:column; gap:10px}
-  #results:empty::before{content:"Здесь появятся сконвертированные файлы — перетащите документы выше, чтобы начать";
+  /* текст подсказки — в атрибуте data-empty: его переводит скрипт языка */
+  #results:empty::before{content:attr(data-empty);
     display:block; text-align:center; color:var(--mute); font-size:13.5px; padding:14px 8px}
   .result-item{display:grid; grid-template-columns:1fr auto; grid-template-areas:"name actions" "path actions" "note note";
     gap:4px 14px; align-items:center; background:var(--surface-2); border:1px solid var(--line); border-radius:var(--r-sm);
@@ -217,12 +242,16 @@
   #preview summary{cursor:pointer; font-weight:600; padding:8px 0; color:var(--dim)}
   #preview hr{border:none; border-top:1px solid var(--line); margin:1.3em 0}
 
-  /* ---------- тема и подвал ---------- */
-  .theme-toggle{position:fixed; top:16px; right:16px; z-index:10; width:40px; height:40px; border-radius:12px;
+  /* ---------- тема, язык и подвал ---------- */
+  .theme-toggle,.lang-toggle{position:fixed; top:16px; right:16px; z-index:10; width:40px; height:40px; border-radius:12px;
     font-size:18px; line-height:1; cursor:pointer; color:var(--text); background:var(--surface-2);
     border:1px solid var(--line-2); box-shadow:var(--shadow); transition:.15s}
-  .theme-toggle:hover{background:var(--surface-3)}
-  .theme-toggle:focus-visible{outline:2px solid var(--vio-soft); outline-offset:2px}
+  .theme-toggle:hover,.lang-toggle:hover{background:var(--surface-3)}
+  .theme-toggle:focus-visible,.lang-toggle:focus-visible{outline:2px solid var(--vio-soft); outline-offset:2px}
+  /* кнопка языка — слева от кнопки темы; подпись — язык, на который переключит */
+  .lang-toggle{right:64px; font:700 13px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; letter-spacing:.04em}
+  /* русский текст ещё не подставлен (см. скрипт langBoot в <head>) */
+  html.i18n-pending body{visibility:hidden}
   footer.app-footer{margin-top:30px; padding-top:16px; border-top:1px solid var(--line);
     font-size:12.5px; color:var(--mute); display:flex; flex-wrap:wrap; gap:4px 14px; justify-content:space-between}
   footer.app-footer a{color:var(--mint)}
@@ -268,14 +297,15 @@
         <h1 class="brand">md<b>-converters</b></h1>
         <span id="ver"></span>
       </div>
-      <span class="tagline">Локальный конвертер документов в Markdown · работает офлайн</span>
+      <span class="tagline" data-i18n="head.tagline">Local document-to-Markdown converter · works offline</span>
     </div>
-    <button id="themeToggle" class="theme-toggle" type="button" aria-label="Переключить тему: светлая или тёмная">☾</button>
+    <button id="langToggle" class="lang-toggle" type="button" data-i18n="lang.toggle" data-i18n-title="lang.title" data-i18n-aria-label="lang.aria" title="Русский" aria-label="Switch language to Russian (RU)">RU</button>
+    <button id="themeToggle" class="theme-toggle" type="button" data-i18n-aria-label="theme.aria" aria-label="Switch theme: light or dark">☾</button>
   </header>
 
   <!-- ЗОНА ЗАГРУЗКИ -->
   <div class="card">
-    <div id="dropZone" role="button" tabindex="0" aria-label="Зона загрузки: перетащите файлы или нажмите, чтобы выбрать">
+    <div id="dropZone" role="button" tabindex="0" data-i18n-aria-label="drop.aria" aria-label="Upload area: drop files here or click to browse">
       <div class="empty-art" aria-hidden="true">
         <!-- мотив из logo.svg: документ + строки + стрелка вниз, в фирменном градиенте -->
         <svg viewBox="15 9 34 49" xmlns="http://www.w3.org/2000/svg">
@@ -297,71 +327,71 @@
           </g>
         </svg>
       </div>
-      <p class="dz-title">Перетащите файлы сюда</p>
-      <p class="dz-sub">или <span class="pick">нажмите, чтобы выбрать</span></p>
+      <p class="dz-title" data-i18n="drop.title">Drop files here</p>
+      <p class="dz-sub" data-i18n-html="drop.sub">or <span class="pick">click to browse</span></p>
       <div class="formats">
         <span class="fmt">.pdf</span><span class="fmt">.docx</span><span class="fmt">.pptx</span>
         <span class="fmt">.xlsx</span><span class="fmt">.html</span><span class="fmt">.epub</span>
         <span class="fmt">.csv</span><span class="fmt">.json</span>
       </div>
-      <p class="dz-archive">Архив <code>.zip</code> / <code>.7z</code> / <code>.tar</code> → получите <code>.zip</code> со всеми <code>.md</code></p>
+      <p class="dz-archive" data-i18n-html="drop.archive">Archive <code>.zip</code> / <code>.7z</code> / <code>.tar</code> → get a <code>.zip</code> with all <code>.md</code> files</p>
       <input type="file" id="fileInput" multiple style="display:none">
     </div>
   </div>
 
   <!-- НАСТРОЙКИ -->
   <div class="card">
-    <div class="card-head"><span class="dot"></span><h2>Параметры конвертации</h2></div>
+    <div class="card-head"><span class="dot"></span><h2 data-i18n="opt.heading">Conversion settings</h2></div>
     <div class="opts">
-      <label class="opt" title="Перезаписать существующий .md. Без галочки — если .md уже лежит рядом, файл пропускается (skip)."><input type="checkbox" id="force" onchange="save()">Перезаписать существующие</label>
-      <label class="opt" title="Добавлять в начало .md служебную YAML-шапку: источник, дата, чем сконвертировано, число PDF-таблиц. Выкл — чистый .md без шапки."><input type="checkbox" id="frontmatter" onchange="save()" checked>Front-matter (метаданные)</label>
-      <label class="opt" title="Встраивать картинки в .md как base64. Для PDF — извлекает встроенные растровые картинки (по страницам) и встраивает их; для HTML/DOCX — сохраняет уже встроенные. Файл самодостаточный, но размер сильно растёт. Выкл (по умолчанию) — без картинок (плейсхолдер ![...]())."><input type="checkbox" id="keepImages" onchange="save()">Сохранять изображения</label>
-      <label class="opt" title="Извлекать таблицы из PDF по геометрии (pdfplumber) — аккуратные таблицы. Выкл — обычный текстовый путь MarkItDown, таблицы могут разъезжаться."><input type="checkbox" id="pdfTables" onchange="save()" checked>Таблицы в PDF</label>
-      <label class="opt" title="Снимает проверку HTTPS-сертификата для URL. Включайте только для доверенных внутренних хостов — без защиты от MITM."><input type="checkbox" id="insecureSsl" onchange="save()">Без проверки SSL</label>
+      <label class="opt" data-i18n-title="opt.force.title" title="Overwrite an existing .md. When unchecked, a file is skipped if its .md already exists next to it."><input type="checkbox" id="force" onchange="save()"><span data-i18n="opt.force">Overwrite existing</span></label>
+      <label class="opt" data-i18n-title="opt.frontmatter.title" title="Add YAML front matter at the top of the .md: source, date, converter used, number of PDF tables. Off: a clean .md without front matter."><input type="checkbox" id="frontmatter" onchange="save()" checked><span data-i18n="opt.frontmatter">Front matter (metadata)</span></label>
+      <label class="opt" data-i18n-title="opt.keepImages.title" title="Embed images in the .md as base64. For PDF, extracts embedded raster images (page by page) and embeds them; for HTML/DOCX, keeps images that are already embedded. The file is self-contained but much larger. Off (default): no images (placeholder ![...]())."><input type="checkbox" id="keepImages" onchange="save()"><span data-i18n="opt.keepImages">Keep images</span></label>
+      <label class="opt" data-i18n-title="opt.pdfTables.title" title="Extract PDF tables by page geometry (pdfplumber) for clean tables. Off: plain MarkItDown text extraction; tables may come out misaligned."><input type="checkbox" id="pdfTables" onchange="save()" checked><span data-i18n="opt.pdfTables">PDF tables</span></label>
+      <label class="opt" data-i18n-title="opt.insecureSsl.title" title="Disables HTTPS certificate verification for URLs. Enable only for trusted internal hosts: there is no MITM protection."><input type="checkbox" id="insecureSsl" onchange="save()"><span data-i18n="opt.insecureSsl">Skip SSL verification</span></label>
     </div>
     <div class="row">
       <div class="field">
-        <label for="only">Только форматы</label>
-        <select id="only" onchange="save()" title="Конвертировать только выбранный тип файлов">
-          <option value="">Все поддерживаемые</option>
+        <label for="only" data-i18n="opt.only">Formats</label>
+        <select id="only" onchange="save()" data-i18n-title="opt.only.title" title="Convert only the selected file type">
+          <option value="" data-i18n="opt.only.all">All supported formats</option>
           <option value="pdf">PDF</option><option value="docx">Word (.docx)</option>
           <option value="pptx">PowerPoint (.pptx)</option><option value="xlsx">Excel (.xlsx)</option>
           <option value="html">HTML</option>
         </select>
       </div>
       <div class="field">
-        <label for="outDir">Папка вывода</label>
-        <input type="text" id="outDir" onchange="save()" placeholder="по умолчанию рядом с исходником" title="Куда складывать .md при загрузке через браузер/URL (пусто = только скачивание). В режиме «С диска (на месте)» это поле игнорируется — .md всегда пишется рядом с исходником.">
+        <label for="outDir" data-i18n="opt.outDir">Output folder</label>
+        <input type="text" id="outDir" onchange="save()" data-i18n-placeholder="opt.outDir.placeholder" placeholder="Default: next to the source file" data-i18n-title="opt.outDir.title" title="Where to save .md files for browser uploads and URLs (empty = download only). Ignored in “From disk (in place)” mode: the .md is always written next to the source file.">
       </div>
     </div>
   </div>
 
   <!-- ИСТОЧНИКИ -->
   <div class="card">
-    <div class="card-head"><span class="dot"></span><h2>Другие источники</h2></div>
+    <div class="card-head"><span class="dot"></span><h2 data-i18n="src.heading">Other sources</h2></div>
 
     <div class="src-row">
       <div class="field">
-        <label for="urlInput">Конвертировать веб-страницу по ссылке</label>
-        <input type="text" id="urlInput" placeholder="https://example.com/article" onkeydown="if(event.key==='Enter')convertURL()" title="Введите URL и нажмите Enter">
+        <label for="urlInput" data-i18n="src.url">Convert a web page from a URL</label>
+        <input type="text" id="urlInput" placeholder="https://example.com/article" onkeydown="if(event.key==='Enter')convertURL()" data-i18n-title="src.url.title" title="Type a URL and press Enter">
       </div>
-      <button class="btn" onclick="convertURL()" title="Скачать страницу по ссылке и конвертировать в Markdown">
+      <button class="btn" onclick="convertURL()" data-i18n-title="src.convert.title" title="Download the page from the URL and convert it to Markdown">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
-        Конвертировать
+        <span data-i18n="src.convert">Convert</span>
       </button>
     </div>
 
     <hr class="sep">
 
-    <p class="src-sub">С диска — конвертация на месте, рядом с исходными файлами</p>
+    <p class="src-sub" data-i18n="src.disk">From disk: convert in place, next to the source files</p>
     <div class="btn-group">
-      <button class="btn btn-ghost" onclick="convertPicked('files')" title="Выбрать отдельные файлы на диске и конвертировать их на месте">
+      <button class="btn btn-ghost" onclick="convertPicked('files')" data-i18n-title="src.files.title" title="Choose individual files on disk and convert them in place">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M5 3h9l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/></svg>
-        Выбрать файлы
+        <span data-i18n="src.files">Choose files</span>
       </button>
-      <button class="btn btn-ghost" onclick="convertPicked('folder')" title="Выбрать папку — будут обойдены все поддерживаемые файлы внутри">
+      <button class="btn btn-ghost" onclick="convertPicked('folder')" data-i18n-title="src.folder.title" title="Choose a folder: all supported files inside it will be converted">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-        Выбрать папку
+        <span data-i18n="src.folder">Choose folder</span>
       </button>
     </div>
 
@@ -369,12 +399,12 @@
 
     <div class="src-row">
       <div class="field" style="flex:1">
-        <label>Папка → ZIP-архив</label>
-        <p class="src-sub" style="margin:0">Соберём все <code>.md</code> из выбранной папки в один <code>.zip</code> для скачивания</p>
+        <label data-i18n="src.zip">Folder → ZIP archive</label>
+        <p class="src-sub" style="margin:0" data-i18n-html="src.zip.sub">Packs all <code>.md</code> files from the selected folder into one <code>.zip</code> for download</p>
       </div>
-      <button class="btn btn-success" onclick="document.getElementById('dirInput').click()" title="Выбрать папку и получить .zip со всеми результатами .md">
+      <button class="btn btn-success" onclick="document.getElementById('dirInput').click()" data-i18n-title="src.zip.button.title" title="Choose a folder and get a .zip with all resulting .md files">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-        Папка → ZIP
+        <span data-i18n="src.zip.button">Folder → ZIP</span>
       </button>
       <input type="file" id="dirInput" webkitdirectory multiple style="display:none">
     </div>
@@ -382,23 +412,242 @@
 
   <!-- РЕЗУЛЬТАТЫ -->
   <div class="card">
-    <div class="card-head"><span class="dot"></span><h2>Результаты</h2></div>
-    <div id="results"></div>
+    <div class="card-head"><span class="dot"></span><h2 data-i18n="res.heading">Results</h2></div>
+    <div id="results" data-i18n-empty="res.empty" data-empty="Converted files will appear here. Drop documents above to get started."></div>
   </div>
 
   <!-- ПРЕВЬЮ MARKDOWN (показывается/скрывается из JS) -->
   <div class="card" id="previewSection" style="display:none">
-    <div class="card-head"><span class="dot"></span><span id="previewTitle">Превью Markdown</span></div>
+    <div class="card-head"><span class="dot"></span><span id="previewTitle" data-i18n="prev.heading">Markdown preview</span></div>
     <div id="preview"></div>
   </div>
 
 
-  <footer class="app-footer" lang="en">
-    <span>md-converters · &copy; 2026 Vitaly Pikov. Author and maintainer.</span>
-    <span>Released under the MIT License · <a href="https://pikov.expert" target="_blank" rel="noopener">pikov.expert</a> · <a href="https://github.com/pikov-vitaliy/md-converters" target="_blank" rel="noopener">Source on GitHub</a></span>
+  <footer class="app-footer">
+    <span data-i18n="foot.copy">md-converters · &copy; 2026 Vitaly Pikov. Author and maintainer.</span>
+    <span><span data-i18n="foot.license">Released under the MIT License</span> · <a href="https://pikov.expert" target="_blank" rel="noopener">pikov.expert</a> · <a href="https://github.com/pikov-vitaliy/md-converters" target="_blank" rel="noopener" data-i18n="foot.source">Source on GitHub</a></span>
   </footer>
 
 </div>
+
+<!-- ЯЗЫК ИНТЕРФЕЙСА: словарь и перевод разметки. Стоит сразу после
+     разметки и до библиотек: язык применяется до первой отрисовки. -->
+<script id="i18n">
+// Ключ – где строка живёт в окне; разметка ссылается на него
+// атрибутами data-i18n (текст), data-i18n-html (только строки самого
+// словаря с <code>/<span>), data-i18n-title, data-i18n-aria-label,
+// data-i18n-placeholder, data-i18n-empty (атрибут data-empty для CSS).
+// Значение в виде {one, other} – формы числа для подстановки {count}.
+const I18N = {
+  en: {
+    "head.tagline": "Local document-to-Markdown converter · works offline",
+    "lang.aria": "Switch language to Russian (RU)",
+    // подпись и подсказка называют язык, на который переключит кнопка,
+    // поэтому здесь русское название
+    "lang.toggle": "RU",
+    "lang.title": "Русский",
+    "theme.aria": "Switch theme: light or dark",
+    "theme.light": "Light theme",
+    "theme.dark": "Dark theme",
+    "drop.aria": "Upload area: drop files here or click to browse",
+    "drop.title": "Drop files here",
+    "drop.sub": "or <span class=\"pick\">click to browse</span>",
+    "drop.archive": "Archive <code>.zip</code> / <code>.7z</code> / <code>.tar</code> → get a <code>.zip</code> with all <code>.md</code> files",
+    "opt.heading": "Conversion settings",
+    "opt.force": "Overwrite existing",
+    "opt.force.title": "Overwrite an existing .md. When unchecked, a file is skipped if its .md already exists next to it.",
+    "opt.frontmatter": "Front matter (metadata)",
+    "opt.frontmatter.title": "Add YAML front matter at the top of the .md: source, date, converter used, number of PDF tables. Off: a clean .md without front matter.",
+    "opt.keepImages": "Keep images",
+    "opt.keepImages.title": "Embed images in the .md as base64. For PDF, extracts embedded raster images (page by page) and embeds them; for HTML/DOCX, keeps images that are already embedded. The file is self-contained but much larger. Off (default): no images (placeholder ![...]()).",
+    "opt.pdfTables": "PDF tables",
+    "opt.pdfTables.title": "Extract PDF tables by page geometry (pdfplumber) for clean tables. Off: plain MarkItDown text extraction; tables may come out misaligned.",
+    "opt.insecureSsl": "Skip SSL verification",
+    "opt.insecureSsl.title": "Disables HTTPS certificate verification for URLs. Enable only for trusted internal hosts: there is no MITM protection.",
+    "opt.only": "Formats",
+    "opt.only.title": "Convert only the selected file type",
+    "opt.only.all": "All supported formats",
+    "opt.outDir": "Output folder",
+    "opt.outDir.placeholder": "Default: next to the source file",
+    "opt.outDir.title": "Where to save .md files for browser uploads and URLs (empty = download only). Ignored in “From disk (in place)” mode: the .md is always written next to the source file.",
+    "src.heading": "Other sources",
+    "src.url": "Convert a web page from a URL",
+    "src.url.title": "Type a URL and press Enter",
+    "src.convert": "Convert",
+    "src.convert.title": "Download the page from the URL and convert it to Markdown",
+    "src.disk": "From disk: convert in place, next to the source files",
+    "src.files": "Choose files",
+    "src.files.title": "Choose individual files on disk and convert them in place",
+    "src.folder": "Choose folder",
+    "src.folder.title": "Choose a folder: all supported files inside it will be converted",
+    "src.zip": "Folder → ZIP archive",
+    "src.zip.sub": "Packs all <code>.md</code> files from the selected folder into one <code>.zip</code> for download",
+    "src.zip.button": "Folder → ZIP",
+    "src.zip.button.title": "Choose a folder and get a .zip with all resulting .md files",
+    "res.heading": "Results",
+    "res.empty": "Converted files will appear here. Drop documents above to get started.",
+    "res.preview": "Preview",
+    "prev.heading": "Markdown preview",
+    "prev.meta": "metadata (front matter)",
+    "zip.ready": {
+      one: "📦 Archive ready: {count} file",
+      other: "📦 Archive ready: {count} files",
+    },
+    "zip.download": "Download all (.zip)",
+    "alert.tooBig": "File {name}: {size} MB exceeds the {max} MB limit",
+    "foot.copy": "md-converters · © 2026 Vitaly Pikov. Author and maintainer.",
+    "foot.license": "Released under the MIT License",
+    "foot.source": "Source on GitHub",
+  },
+  ru: {
+    "head.tagline": "Локальный конвертер документов в Markdown · работает офлайн",
+    "lang.aria": "Переключить язык на английский (EN)",
+    "lang.toggle": "EN",
+    "lang.title": "English",
+    "theme.aria": "Переключить тему: светлая или тёмная",
+    "theme.light": "Светлая тема",
+    "theme.dark": "Тёмная тема",
+    "drop.aria": "Зона загрузки: перетащите файлы или нажмите, чтобы выбрать",
+    "drop.title": "Перетащите файлы сюда",
+    "drop.sub": "или <span class=\"pick\">нажмите, чтобы выбрать</span>",
+    "drop.archive": "Архив <code>.zip</code> / <code>.7z</code> / <code>.tar</code> → получите <code>.zip</code> со всеми <code>.md</code>",
+    "opt.heading": "Параметры конвертации",
+    "opt.force": "Перезаписать существующие",
+    "opt.force.title": "Перезаписать существующий .md. Без галочки — если .md уже лежит рядом, файл пропускается (skip).",
+    "opt.frontmatter": "Front-matter (метаданные)",
+    "opt.frontmatter.title": "Добавлять в начало .md служебную YAML-шапку: источник, дата, чем сконвертировано, число PDF-таблиц. Выкл — чистый .md без шапки.",
+    "opt.keepImages": "Сохранять изображения",
+    "opt.keepImages.title": "Встраивать картинки в .md как base64. Для PDF — извлекает встроенные растровые картинки (по страницам) и встраивает их; для HTML/DOCX — сохраняет уже встроенные. Файл самодостаточный, но размер сильно растёт. Выкл (по умолчанию) — без картинок (плейсхолдер ![...]()).",
+    "opt.pdfTables": "Таблицы в PDF",
+    "opt.pdfTables.title": "Извлекать таблицы из PDF по геометрии (pdfplumber) — аккуратные таблицы. Выкл — обычный текстовый путь MarkItDown, таблицы могут разъезжаться.",
+    "opt.insecureSsl": "Без проверки SSL",
+    "opt.insecureSsl.title": "Снимает проверку HTTPS-сертификата для URL. Включайте только для доверенных внутренних хостов — без защиты от MITM.",
+    "opt.only": "Только форматы",
+    "opt.only.title": "Конвертировать только выбранный тип файлов",
+    "opt.only.all": "Все поддерживаемые",
+    "opt.outDir": "Папка вывода",
+    "opt.outDir.placeholder": "по умолчанию рядом с исходником",
+    "opt.outDir.title": "Куда складывать .md при загрузке через браузер/URL (пусто = только скачивание). В режиме «С диска (на месте)» это поле игнорируется — .md всегда пишется рядом с исходником.",
+    "src.heading": "Другие источники",
+    "src.url": "Конвертировать веб-страницу по ссылке",
+    "src.url.title": "Введите URL и нажмите Enter",
+    "src.convert": "Конвертировать",
+    "src.convert.title": "Скачать страницу по ссылке и конвертировать в Markdown",
+    "src.disk": "С диска — конвертация на месте, рядом с исходными файлами",
+    "src.files": "Выбрать файлы",
+    "src.files.title": "Выбрать отдельные файлы на диске и конвертировать их на месте",
+    "src.folder": "Выбрать папку",
+    "src.folder.title": "Выбрать папку — будут обойдены все поддерживаемые файлы внутри",
+    "src.zip": "Папка → ZIP-архив",
+    "src.zip.sub": "Соберём все <code>.md</code> из выбранной папки в один <code>.zip</code> для скачивания",
+    "src.zip.button": "Папка → ZIP",
+    "src.zip.button.title": "Выбрать папку и получить .zip со всеми результатами .md",
+    "res.heading": "Результаты",
+    "res.empty": "Здесь появятся сконвертированные файлы — перетащите документы выше, чтобы начать",
+    "res.preview": "Превью",
+    "prev.heading": "Превью Markdown",
+    "prev.meta": "метаданные (front-matter)",
+    "zip.ready": "📦 Архив готов: {count} файл(ов)",
+    "zip.download": "Скачать всё (.zip)",
+    "alert.tooBig": "Файл {name}: {size} МБ — лимит {max} МБ",
+    "foot.copy": "md-converters · © 2026 Vitaly Pikov. Автор и сопровождающий проекта.",
+    "foot.license": "Распространяется по лицензии MIT",
+    "foot.source": "Исходный код на GitHub",
+  },
+};
+
+function currentLang() {
+  return document.documentElement.getAttribute("lang") === "ru"
+    ? "ru" : "en";
+}
+
+// Строка словаря на языке окна; {имя} заменяется значением из vars.
+// Текст для textContent и атрибутов: в innerHTML с vars не подставлять.
+function t(key, vars) {
+  const lang = currentLang();
+  let s = I18N[lang][key];
+  if (s === undefined) s = I18N.en[key];
+  if (s === undefined) return key;
+  if (typeof s === "object") {
+    let form = "other";
+    try {
+      form = new Intl.PluralRules(lang).select(Number(vars && vars.count));
+    } catch (e) {}
+    s = s[form] || s.other;
+  }
+  if (!vars) return s;
+  return s.replace(/\{(\w+)\}/g, function (m, name) {
+    return Object.prototype.hasOwnProperty.call(vars, name)
+      ? String(vars[name]) : m;
+  });
+}
+
+// Атрибут с ключом -> атрибут, куда пишется перевод
+const I18N_ATTRS = {
+  "data-i18n-title": "title",
+  "data-i18n-aria-label": "aria-label",
+  "data-i18n-placeholder": "placeholder",
+  "data-i18n-empty": "data-empty",
+};
+
+// Подстановки элемента (число файлов в строке архива) – в data-i18n-vars
+function i18nVars(el) {
+  const raw = el.getAttribute("data-i18n-vars");
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return undefined;
+  }
+}
+
+// Переводит всё, что помечено ключами: и разметку, и строки, которые
+// построил скрипт (кнопки результатов, строка архива, подсказка темы).
+function applyI18n(root) {
+  root.querySelectorAll("[data-i18n]").forEach(function (el) {
+    el.textContent = t(el.getAttribute("data-i18n"), i18nVars(el));
+  });
+  root.querySelectorAll("[data-i18n-html]").forEach(function (el) {
+    el.innerHTML = t(el.getAttribute("data-i18n-html"));
+  });
+  Object.keys(I18N_ATTRS).forEach(function (src) {
+    root.querySelectorAll("[" + src + "]").forEach(function (el) {
+      el.setAttribute(I18N_ATTRS[src], t(el.getAttribute(src)));
+    });
+  });
+}
+
+function setLang(lang) {
+  lang = lang === "ru" ? "ru" : "en";
+  document.documentElement.setAttribute("lang", lang);
+  try {
+    localStorage.setItem("mdc-lang", lang);
+  } catch (e) {}
+  applyI18n(document);
+}
+
+// Каждый запрос к /api/ несёт язык окна в X-Lang: на нём сервер пишет
+// сообщения потока и ошибки.
+function apiFetch(url, init) {
+  const opts = Object.assign({}, init);
+  const headers = new Headers(opts.headers);
+  headers.set("X-Lang", currentLang());
+  opts.headers = headers;
+  return fetch(url, opts);
+}
+
+(function () {
+  try {
+    applyI18n(document);
+  } finally {
+    document.documentElement.classList.remove("i18n-pending");
+  }
+  document.getElementById("langToggle").addEventListener("click",
+    function () {
+      setLang(currentLang() === "ru" ? "en" : "ru");
+    });
+})();
+</script>
 
 <!-- ВНЕШНИЕ ЛОКАЛЬНЫЕ БИБЛИОТЕКИ — НЕ ТРОГАТЬ (офлайн, same-origin /static) -->
 <script src="/static/marked.min.js"></script>
@@ -462,9 +711,8 @@ function getFlags() {
 function checkSize(file) {
   const maxMB = 100;
   if (file.size > maxMB * 1024 * 1024) {
-    alert("Файл " + file.name + ": "
-      + (file.size / 1048576).toFixed(0)
-      + " МБ — лимит " + maxMB + " МБ");
+    alert(t("alert.tooBig", {name: file.name,
+      size: (file.size / 1048576).toFixed(0), max: maxMB}));
     return false;
   }
   return true;
@@ -507,6 +755,14 @@ function makeBtn(label, isIcon, onClick) {
   return b;
 }
 
+// Кнопка с подписью из словаря: ключ остаётся в data-i18n, и смена
+// языка переписывает подпись уже показанной кнопки.
+function i18nBtn(key, onClick) {
+  var b = makeBtn(t(key), false, onClick);
+  b.setAttribute("data-i18n", key);
+  return b;
+}
+
 function copyPath(p) {
   if (navigator.clipboard)
     navigator.clipboard.writeText(p).catch(function(){});
@@ -543,7 +799,7 @@ function renderRow(data) {
     var actCell = document.createElement("div");
     actCell.className = "cell-actions";
     if (data.preview)
-      actCell.appendChild(makeBtn("Превью", false, function() {
+      actCell.appendChild(i18nBtn("res.preview", function() {
         showPreview(data.preview);
       }));
     if (data.download_id)
@@ -633,7 +889,7 @@ async function convertFiles(fileList) {
   const fd = new FormData();
   files.forEach(f => fd.append("files", f));
   flagsToForm(fd, false);
-  const resp = await fetch("/api/convert/files", {
+  const resp = await apiFetch("/api/convert/files", {
     method: "POST", body: fd,
   });
   await readStream(resp);
@@ -646,7 +902,7 @@ async function convertURL() {
   const fd = new FormData();
   fd.append("url", url);
   flagsToForm(fd, false);
-  const resp = await fetch("/api/convert/url", {
+  const resp = await apiFetch("/api/convert/url", {
     method: "POST", body: fd,
   });
   await readStream(resp);
@@ -657,7 +913,7 @@ async function convertPicked(kind) {
   const fd = new FormData();
   fd.append("kind", kind);
   flagsToForm(fd, true);   // out_dir не нужен — пишем рядом с источником
-  const resp = await fetch("/api/convert/picked", {
+  const resp = await apiFetch("/api/convert/picked", {
     method: "POST", body: fd,
   });
   await readStream(resp);
@@ -675,15 +931,18 @@ async function convertFolderZip(fileList) {
   });
   fd.append("paths", JSON.stringify(paths));
   flagsToForm(fd, true);   // out_dir не нужен — отдаём zip
-  const resp = await fetch("/api/convert/zip", {
+  const resp = await apiFetch("/api/convert/zip", {
     method: "POST", body: fd,
   });
   await readStream(resp);
 }
 
+// Окно скачивания заголовок X-Lang не передаёт: язык – параметром lang
+// (ответ об ошибке, если архива уже нет)
 function downloadZip(zipId) {
   window.open(
     "/api/download_zip?zip_id=" + encodeURIComponent(zipId)
+    + "&lang=" + currentLang()
   );
 }
 
@@ -701,11 +960,14 @@ function handleSSE(data) {
       zdiv.style.gap = "12px";
       var znm = document.createElement("div");
       znm.className = "cell-name";
-      znm.textContent = "📦 Архив готов: "
-        + data.count + " файл(ов)";
+      // число – в data-i18n-vars: смена языка перепишет строку с ним же
+      znm.setAttribute("data-i18n", "zip.ready");
+      znm.setAttribute("data-i18n-vars",
+        JSON.stringify({count: data.count}));
+      znm.textContent = t("zip.ready", {count: data.count});
       var zact = document.createElement("div");
       zact.className = "cell-actions";
-      zact.appendChild(makeBtn("Скачать всё (.zip)", false,
+      zact.appendChild(i18nBtn("zip.download",
         function() { downloadZip(data.zip_id); }));
       var zpath = document.createElement("div");
       zpath.className = "cell-path";
@@ -767,16 +1029,19 @@ function showPreview(text) {
   // Метаданные — компактно и сворачиваемо, не мешают контенту
   var metaHtml = fm.meta
     ? '<details style="margin-bottom:10px;color:#888;'
-      + 'font-size:.8rem"><summary style="cursor:pointer">'
-      + 'метаданные (front-matter)</summary><pre>'
-      + esc(fm.meta) + '</pre></details>'
+      + 'font-size:.8rem"><summary style="cursor:pointer"'
+      + ' data-i18n="prev.meta">' + esc(t("prev.meta"))
+      + '</summary><pre>' + esc(fm.meta) + '</pre></details>'
     : "";
-  // BLK-7: marked рендерит контент, DOMPurify чистит от XSS
+  // BLK-7: marked рендерит контент, DOMPurify чистит от XSS.
+  // Атрибуты data-* из документа не пропускаем: data-i18n* в нём
+  // смена языка приняла бы за свои ключи и переписала бы текст.
   if (typeof marked !== "undefined"
       && typeof DOMPurify !== "undefined") {
     try {
       el.innerHTML = metaHtml
-        + DOMPurify.sanitize(marked.parse(fm.body));
+        + DOMPurify.sanitize(marked.parse(fm.body),
+          {ALLOW_DATA_ATTR: false});
     } catch(e) {
       el.innerHTML = metaHtml + "<pre>" + esc(fm.body) + "</pre>";
     }
@@ -788,7 +1053,8 @@ function showPreview(text) {
 }
 
 function download(dlId) {
-  window.open("/api/download?dl_id=" + encodeURIComponent(dlId));
+  window.open("/api/download?dl_id=" + encodeURIComponent(dlId)
+    + "&lang=" + currentLang());
 }
 
 document.addEventListener("keydown", (e) => {
@@ -798,7 +1064,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-setInterval(() => fetch("/api/heartbeat", {method: "POST"}), 5000);
+setInterval(() => apiFetch("/api/heartbeat", {method: "POST"}), 5000);
 
 // Тема: выбор кнопкой помнится до ближайшей смены дня и ночи (07:00 или
 // 20:00), дальше снова действует время суток.
@@ -808,7 +1074,9 @@ setInterval(() => fetch("/api/heartbeat", {method: "POST"}), 5000);
   const paint = () => {
     const dark = root.getAttribute("data-theme") === "dark";
     btn.textContent = dark ? "☀" : "☾";
-    btn.title = dark ? "Светлая тема" : "Тёмная тема";
+    // ключ подсказки – в data-i18n-title: смена языка перепишет и её
+    btn.setAttribute("data-i18n-title", dark ? "theme.light" : "theme.dark");
+    btn.title = t(btn.getAttribute("data-i18n-title"));
   };
   const boundary = () => {
     const d = new Date(), h = d.getHours(), until = new Date(d);
@@ -850,7 +1118,7 @@ setInterval(() => fetch("/api/heartbeat", {method: "POST"}), 5000);
   schedule();
 })();
 loadSettings();
-fetch("/api/flags").then(r => r.json()).then(d => {
+apiFetch("/api/flags").then(r => r.json()).then(d => {
   document.getElementById("ver").textContent = "v" + d.version;
 });
 </script>
