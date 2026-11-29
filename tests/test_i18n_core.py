@@ -317,7 +317,11 @@ def test_lang_after_short_group_ending_in_value_flag(group, monkeypatch,
     (["-fo=out", "--lang", "ru"], ["ru"], ["-fo=out"]),
     (["-fr", "--lang", "ru"], ["ru"], ["-fr"]),
     (["--fo", "--lang", "ru"], ["ru"], ["--fo"]),
+    # имя папки с пробелом – позиционный аргумент, как у argparse
+    (["- Team memo", "--lang", "ru"], ["ru"], ["- Team memo"]),
+    (["-x.o", "--lang", "ru"], ["ru"], ["-x.o"]),
 ])
+
 def test_split_lang_short_flag_groups(argv, values, rest):
     """Группа коротких флагов ждёт значения, только если флаг со
     значением в ней последний – как разбирает argparse."""
@@ -639,3 +643,14 @@ def test_pdf_images_section_follows_language(tmp_path, monkeypatch):
         assert c._pdf_images_markdown(pdf) == (
             "_(картинки обрезаны: превышен лимит размера)_"
         )
+
+
+def test_folder_named_like_flag_group_converts(tmp_path, monkeypatch):
+    """Папка «- Team memo» с a.html и --lang после неё: конвертация
+    проходит (на 07f522b – «не распознано: --lang ru», код 2)."""
+    d = tmp_path / "- Team memo"
+    d.mkdir()
+    (d / "a.html").write_text("<p>x</p>", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert c._main(["- Team memo", "--lang", "ru", "--no-sandbox"]) == 0
+    assert (d / "a.md").exists()

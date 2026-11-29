@@ -176,6 +176,8 @@ def test_lang_after_short_group_ending_in_value_flag(pkg, tmp_path, args):
 @pytest.mark.parametrize("args", [
     ["-of", "--lang", "ru", "x.md"], ["-foout", "--lang=ru", "x.md"],
     ["-ofo", "--lang", "ru", "x.md"],
+    # папка с пробелом – позиционный аргумент, --lang свой (07f522b)
+    ["- Team memo", "--lang", "ru"], ["-x.o", "--lang", "ru"],
 ])
 def test_lang_after_group_with_attached_value_is_taken(pkg, tmp_path,
                                                        args):

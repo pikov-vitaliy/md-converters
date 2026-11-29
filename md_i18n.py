@@ -94,8 +94,12 @@ def _wants_value(tok: str, value_flags: Collection[str]) -> bool:
         return True
     if len(tok) < 2 or tok[0] != "-" or tok[1] == "-":
         return False
+    if " " in tok:  # как argparse: с пробелом – позиционный («- Team memo»)
+        return False
     for j in range(1, len(tok)):
         if tok[j] == "=":
+            return False
+        if not tok[j].isascii() or not tok[j].isalpha():
             return False
         if "-" + tok[j] in value_flags:
             return j == len(tok) - 1

@@ -109,8 +109,10 @@ const TOMD_VALUE_FLAGS = new Set([
 function wantsValue(tok) {
   if (TOMD_VALUE_FLAGS.has(tok)) return true;
   if (tok.length < 2 || tok[0] !== '-' || tok[1] === '-') return false;
+  if (tok.includes(' ')) return false; // как argparse: токен с пробелом – позиционный (папка «- Team memo»)
   for (let j = 1; j < tok.length; j++) {
     if (tok[j] === '=') return false;
+    if (!/^[A-Za-z]$/.test(tok[j])) return false;
     if (TOMD_VALUE_FLAGS.has('-' + tok[j])) return j === tok.length - 1;
   }
   return false;
