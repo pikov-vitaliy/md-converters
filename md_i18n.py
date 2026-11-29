@@ -25,7 +25,9 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import os
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import (
+    Callable, Collection, Generator, Mapping, Sequence,
+)
 
 LANGS = ("en", "ru")
 DEFAULT_LANG = "en"
@@ -80,20 +82,53 @@ def use_lang(value: object) -> Generator[str]:
         _current.reset(token)
 
 
-def peek_lang(argv: Sequence[str]) -> str | None:
-    """Значение --lang из argv до полного разбора аргументов.
+def split_lang(argv: Sequence[str],
+               value_flags: Collection[str] = ()) -> tuple[list[str],
+                                                           list[str]]:
+    """Все значения --lang из argv и argv без них: (значения, остаток).
 
-    Понимает «--lang ru» и «--lang=ru»; после «--» не ищет. Нужен, чтобы
-    сообщения разбора аргументов уже шли на выбранном языке.
+    Понимает «--lang ru» и «--lang=ru» в любом месте среди файлов;
+    после «--» не ищет. «--lang» без значения (в конце или перед
+    другим флагом) даёт значение "" и следующий токен не забирает.
+    «--lang» сразу после флага из value_flags (-o, --only…) остаётся
+    в остатке: argparse сообщит, что тому флагу нужно значение, а не
+    примет следующий токен за папку вывода.
     """
-    for i, tok in enumerate(argv):
+    values: list[str] = []
+    rest: list[str] = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
         if tok == "--":
+            rest.extend(argv[i:])
             break
-        if tok == "--lang" and i + 1 < len(argv):
-            return normalize(argv[i + 1])
-        if tok.startswith("--lang="):
-            return normalize(tok.split("=", 1)[1])
-    return None
+        is_lang = tok == "--lang" or tok.startswith("--lang=")
+        if not is_lang or (i and argv[i - 1] in value_flags):
+            rest.append(tok)
+            i += 1
+            continue
+        if tok != "--lang":
+            values.append(tok.split("=", 1)[1])
+            i += 1
+        elif i + 1 < len(argv) and not argv[i + 1].startswith("-"):
+            values.append(argv[i + 1])
+            i += 2
+        else:
+            values.append("")
+            i += 1
+    return values, rest
+
+
+def peek_lang(argv: Sequence[str]) -> str | None:
+    """Язык первого --lang из argv до полного разбора аргументов.
+
+    Мягкий (normalize): нужен, чтобы сообщения разбора аргументов уже
+    шли на выбранном языке, – и в «-o --lang ru», где флаг остаётся
+    argparse (split_lang с value_flags). Строгую проверку значений
+    делает разбор.
+    """
+    values, _ = split_lang(argv)
+    return normalize(values[0]) if values else None
 
 
 Translator = Callable[..., str]

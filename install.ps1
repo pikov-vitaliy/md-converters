@@ -46,10 +46,12 @@
     вопроса. Полезно для скриптов/CI, где пользователь уже решил.
 
 .PARAMETER NoMenu
-    Do NOT add context menu items and do NOT ask.
+    Do NOT add context menu items and do NOT ask; items added by an
+    earlier install are removed.
     Useful for CI and minimal installs.
 
-    НЕ добавлять пункты в контекстное меню и НЕ задавать вопрос.
+    НЕ добавлять пункты в контекстное меню и НЕ задавать вопрос;
+    пункты, добавленные прежней установкой, снимаются.
     Полезно для CI и минимальной установки.
 
 .PARAMETER Lang
@@ -73,8 +75,10 @@
 
 .EXAMPLE
     pwsh -ExecutionPolicy Bypass -File .\install.ps1 -NoMenu
-    # Install the commands only; leave the context menu alone.
-    # Установить только команды, контекстное меню не трогать.
+    # Install the commands only; remove previously added menu items
+    # and do not create new ones.
+    # Установить только команды; удалить ранее добавленные пункты
+    # и не создавать новые.
 
 .EXAMPLE
     pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Lang ru
@@ -123,8 +127,11 @@ function Select-Lang([string]$En, [string]$Ru) {
 $uiLang = ConvertTo-MdLang $env:MD_CONVERTERS_LANG
 if (-not $uiLang) { $uiLang = 'en' }
 if ($Lang) {
-    $chosen = ConvertTo-MdLang $Lang
-    if (-not $chosen) {
+    # Явный -Lang – целиком en или ru (регистр не важен), как --lang у
+    # tomd. Разбор локалей вида ru_RU.UTF-8 – только для переменной
+    # окружения: иначе «-Lang ru.pdf» тихо включал русский.
+    $chosen = $Lang.Trim().ToLowerInvariant()
+    if ($chosen -notin @('en', 'ru')) {
         Write-Host (Select-Lang "-Lang requires en or ru." "Параметру -Lang нужно значение en или ru.") -ForegroundColor Red
         exit 1
     }
@@ -286,7 +293,7 @@ Write-Host "  $profilePath"
 # ВАЖНО: пункт в Send to + реестр — это изменение системного состояния.
 # Без явного согласия пользователя установщик их НЕ создаёт. Режимы:
 #   -Menu    — добавить, без вопроса.
-#   -NoMenu  — не добавлять, без вопроса.
+#   -NoMenu  — не добавлять (прежние снимаются), без вопроса.
 #   (без флагов) — спросить интерактивно.
 
 # Пункты меню – на языке установки. Имя ярлыка Send to и есть текст

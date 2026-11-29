@@ -322,6 +322,10 @@ _RU = {
         "[ошибка] Флагу --pdf-tables нужно значение auto или off.",
     "[error] --lang requires en or ru.":
         "[ошибка] Флагу --lang нужно значение en или ru.",
+    "argument {flag}: expected one argument":
+        "флагу {flag} нужно значение",
+    "unrecognized arguments: {args}":
+        "не распознано: {args}",
     # Интерактивный режим
     "=== Universal converter -> Markdown ===":
         "=== Универсальный конвертер -> Markdown ===",
@@ -548,7 +552,10 @@ def _excluded(path: Path) -> bool:
 
 
 def scan_dir(root: Path, recursive: bool,
-             suffixes: set[str]) -> list[Path]:
+             suffixes: set[str], *, quiet: bool = False) -> list[Path]:
+    """quiet: без печати «не найдено». Окну: его поиск идёт в потоке
+    без перехвата stdout, и печать попадала в журнал чужого запроса,
+    чью конвертацию перехватывал redirect_stdout."""
     files: list[Path] = []
     if recursive:
         for dirpath, dirnames, filenames in os.walk(root):
@@ -560,7 +567,7 @@ def scan_dir(root: Path, recursive: bool,
         for item in root.iterdir():
             if item.is_file() and item.suffix.lower() in suffixes:
                 files.append(item)
-    if not files:
+    if not files and not quiet:
         # Две целые фразы, а не подстановка слова: по-русски «папка»
         # согласуется с фразой («В подпапках …», «В папке …»).
         if recursive:
@@ -591,15 +598,19 @@ def _gather_glob(pattern: str, recursive: bool,
 
 
 def collect(token: str, recursive: bool,
-            suffixes: set[str]) -> list[Path]:
-    """Раскрывает имя/папку/маску в список путей к файлам."""
+            suffixes: set[str], *, quiet: bool = False) -> list[Path]:
+    """Раскрывает имя/папку/маску в список путей к файлам.
+
+    quiet: ничего не печатать (окно сообщает «не найдено» сам, в SSE
+    своего запроса; см. scan_dir).
+    """
     token = token.strip().strip('"').strip("'")
     if not token:
         return []
 
     path = Path(token)
     if path.is_dir():
-        return scan_dir(path, recursive, suffixes)
+        return scan_dir(path, recursive, suffixes, quiet=quiet)
     if path.is_file():  # литеральное имя важнее маски: бывают файлы с [
         return [path]
 
@@ -612,7 +623,7 @@ def collect(token: str, recursive: bool,
             else:
                 pattern = str(parent / "**" / path.name)
         files = _gather_glob(pattern, recursive or "**" in pattern, suffixes)
-        if not files:
+        if not files and not quiet:
             print(tr("[error] No matching files for pattern {token}.",
                      token=token))
         return files
@@ -4004,8 +4015,23 @@ class _ArgumentParser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
-def _parse(tokens: list) -> dict:
-    errors: list[str] = []
+def _argparse_reason(message: str) -> str:
+    """Причина ошибки argparse на языке сообщений.
+
+    Свои тексты argparse не переводит (gettext без каталога), поэтому
+    по-русски строка была наполовину английской. Переведены частые
+    случаи; остальное остаётся текстом argparse.
+    """
+    m = re.fullmatch(r"argument (\S+): expected one argument", message)
+    if m:
+        return tr("argument {flag}: expected one argument", flag=m[1])
+    m = re.fullmatch(r"unrecognized arguments: (.*)", message, re.DOTALL)
+    if m:
+        return tr("unrecognized arguments: {args}", args=m[1])
+    return message
+
+
+def _make_parser() -> _ArgumentParser:
     parser = _ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("-f", "--force", action="store_true")
     parser.add_argument("-r", "--recursive", action="store_true")
@@ -4029,23 +4055,58 @@ def _parse(tokens: list) -> dict:
                         action="store_true")
     parser.add_argument("--only")
     parser.add_argument("--pdf-tables", dest="pdf_tables", default="auto")
-    # nargs="?": «--lang» без значения получает ту же понятную ошибку,
-    # что и неверное значение, а не «expected one argument» argparse.
-    # append: проверяется каждый флаг, а не только последний.
-    parser.add_argument("--lang", nargs="?", const="", action="append")
+    # --lang в парсере нет: его вынимает md_i18n.split_lang до argparse.
+    # Иначе «tomd a.html --lang ru b.html» обрывал список файлов
+    # (patterns nargs="*" не продолжается после флага).
     parser.add_argument("-h", "--help", action="store_true")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("patterns", nargs="*")
+    return parser
+
+
+# Флаги со значением: «-o --lang ru» – ошибка «-o без значения», а не
+# папка вывода «ru» (см. md_i18n.split_lang).
+_VALUE_FLAGS = frozenset(
+    flag for action in _make_parser()._actions
+    if action.option_strings and action.nargs is None
+    for flag in action.option_strings
+)
+
+
+def _lang_values(tokens: list) -> list[str]:
+    return md_i18n.split_lang(tokens, _VALUE_FLAGS)[0]
+
+
+def _strict_lang(values: list[str]) -> str | None:
+    """Первый --lang, если КАЖДОЕ значение – ровно en или ru; иначе None.
+
+    Мягкая normalize рассчитана на локали окружения (ru_RU.UTF-8) и
+    приняла бы за язык имя файла ru.pdf, забытое после --lang.
+    """
+    langs = [v.strip().lower() for v in values]
+    if not langs or any(v not in md_i18n.LANGS for v in langs):
+        return None
+    return langs[0]
+
+
+def _parse(tokens: list) -> dict:
+    errors: list[str] = []
+    lang_values, tokens = md_i18n.split_lang(tokens, _VALUE_FLAGS)
+    parser = _make_parser()
     try:
         parsed = parser.parse_args(tokens)
     except ValueError as exc:
-        errors.append(tr("[error] Invalid arguments: {exc}", exc=exc))
+        errors.append(tr("[error] Invalid arguments: {exc}",
+                         exc=_argparse_reason(str(exc))))
         parsed = parser.parse_args([])
+    # Проверка каждого --lang – до раннего выхода справки и версии:
+    # «tomd --help --lang de» иначе завершался с кодом 0.
+    lang_ok = not lang_values or _strict_lang(lang_values) is not None
 
-    if parsed.help:
+    if parsed.help and lang_ok:
         print(HELP_RU if md_i18n.get_lang() == "ru" else __doc__)
         sys.exit(0)
-    if parsed.version:
+    if parsed.version and lang_ok:
         print(f"md-converters {__version__}")
         sys.exit(0)
 
@@ -4107,12 +4168,9 @@ def _parse(tokens: list) -> dict:
         errors.append(tr("[error] --pdf-tables requires auto or off."))
         pdf_tables = "auto"
 
-    # Язык выбран до разбора: первый флаг, мягкий peek_lang в _main и
-    # interactive. Здесь строгая проверка каждого флага – только en или
-    # ru. Мягкая normalize рассчитана на локали окружения (ru_RU.UTF-8)
-    # и приняла бы за язык имя файла ru.pdf, забытое после --lang.
-    if any(v.strip().lower() not in md_i18n.LANGS
-           for v in parsed.lang or ()):
+    # Язык сообщений выбран до разбора (мягкий peek_lang в _main и
+    # interactive). Здесь строгая проверка каждого флага – en или ru.
+    if not lang_ok:
         errors.append(tr("[error] --lang requires en or ru."))
 
     return {
@@ -4202,13 +4260,17 @@ def interactive(default_only: list | None) -> None:
         # --lang в строке переключает язык до конца сеанса: это выбор
         # интерфейса, а не настройка одного прогона, как -r или -f.
         # Пределы — у вызова _main (use_lang), наружу язык не уходит.
-        lang = md_i18n.peek_lang(tokens)
+        # Только верное значение: «--lang ru.pdf» – ошибка, и язык
+        # сеанса остаётся прежним; её текст – мягко, как в _main.
+        lang = _strict_lang(_lang_values(tokens))
         if lang:
             md_i18n.set_lang(lang)
-        parsed = _parse(tokens)
-        if parsed["errors"]:
+        with md_i18n.use_lang(md_i18n.peek_lang(tokens)
+                              or md_i18n.get_lang()):
+            parsed = _parse(tokens)
             for msg in parsed["errors"]:
                 print(msg)
+        if parsed["errors"]:
             continue
         opts = _build_opts(parsed, default_only)
         items = _items_from(parsed["patterns"], parsed["recursive"],

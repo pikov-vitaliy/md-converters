@@ -12,6 +12,7 @@
     "npm/cli.js",
     "npm/requirements.txt",
     "npm/wheel/*.whl",
+    "docs/gui-guide.md",
     "docs/screenshots/*.png",
     "LICENSE"
   ],

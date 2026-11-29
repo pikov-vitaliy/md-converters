@@ -957,10 +957,18 @@ async def _convert_archive(src: Path, opts: dict, label: str):
             yield _sse("zip", {"zip_id": "", "count": 0})
             return
         scan = opts.get("scan") or core.SUPPORTED_SUFFIXES
+        # quiet: поиск идёт вне _CONVERT_LOCK, и печать ядра «не
+        # найдено» уходила в перехваченный stdout ЧУЖОЙ конвертации –
+        # в её журнал. Сообщаем сами, событием этого запроса.
         files = await asyncio.to_thread(
-            core.collect, str(inner), True, scan
+            core.collect, str(inner), True, scan, quiet=True,
         )
         files = [f for f in files if not _is_archive(f)]
+        if not files:
+            yield _sse("error", {
+                "file": label,
+                "error": tr("No matching files found"),
+            })
         for member in files:
             yield _sse("start", {"file": member.name})
             try:
@@ -1375,8 +1383,11 @@ async def convert_picked(
             yield _sse("complete", {})
             return
         if want == "folder":
+            # quiet: как в _convert_archive – «не найдено» сообщает
+            # событие error ниже, а не печать в чужой журнал.
             files = await asyncio.to_thread(
-                core.collect, picked[0], True, opts["scan"]
+                core.collect, picked[0], True, opts["scan"],
+                quiet=True,
             )
         else:
             files = [Path(p) for p in picked]

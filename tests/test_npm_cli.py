@@ -9,6 +9,7 @@ Python-окружение тесты не ставят. Копия cli.js леж
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -143,3 +144,27 @@ def test_files_go_to_tomd(pkg, installed):
     assert f"tomd{EXE}: " in done.stderr
     done = _run(pkg, installed, "x.md")
     assert "[md-converters] Could not start " in done.stderr, done.stderr
+
+
+@pytest.mark.skipif(shutil.which("npm") is None, reason="нужен npm")
+def test_package_has_every_local_readme_link():
+    """README в установленном пакете ссылается на docs/gui-guide.md и
+    скриншоты: всё это должно лежать в архиве (package.json → files),
+    иначе ссылка – в отсутствующий файл. --ignore-scripts: prepack
+    пересобрал бы колесо и requirements.txt в рабочем дереве."""
+    done = subprocess.run(
+        [shutil.which("npm"), "pack", "--dry-run", "--json",
+         "--ignore-scripts"],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    report = json.loads(done.stdout)
+    # npm 11+ – объект по имени пакета, раньше – список
+    entry = report[0] if isinstance(report, list) else next(
+        iter(report.values()))
+    packed = {f["path"] for f in entry["files"]}
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    links = set(re.findall(r"\]\((docs/[^)#\s]+)", readme))
+    assert "docs/gui-guide.md" in links
+    assert links - packed == set()

@@ -446,6 +446,25 @@ def test_markup_is_english_dictionary_text():
 
 
 @needs_node
+def test_empty_output_folder_hint_says_download_only():
+    """Пустая «Папка вывода» при загрузке через браузер и по URL – .md
+    только для скачивания (сервер пишет во временную папку и удаляет
+    её). Видимая подсказка поля обещала «рядом с исходником» – так
+    работает лишь режим «С диска», где поле не используется."""
+    html = _html()
+    words = _dictionary(html)
+    field = next(el for el in _markup(html).elements
+                 if el["attrs"].get("id") == "outDir")
+    assert field["attrs"]["placeholder"] == "Empty: download only"
+    assert words["en"]["opt.outDir.placeholder"] == "Empty: download only"
+    assert words["ru"]["opt.outDir.placeholder"] == (
+        "Пусто: только скачивание")
+    # всплывающая подсказка того же поля говорит то же самое
+    assert "(empty = download only)" in words["en"]["opt.outDir.title"]
+    assert "(пусто = только скачивание)" in words["ru"]["opt.outDir.title"]
+
+
+@needs_node
 def test_english_by_default():
     """Без сохранённого выбора и с языком сервера en: <html lang="en">,
     подписи из словаря en, кнопка языка предлагает RU, класс

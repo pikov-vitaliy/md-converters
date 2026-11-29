@@ -1520,3 +1520,70 @@ def test_upload_limit_long_boundary_is_400_not_crash():
         boundary, _multipart_csv(boundary, b"a,b\n1,2\n"), 64
     )
     assert status == 400
+
+
+@pytest.mark.parametrize("source", ["archive", "folder"])
+def test_empty_search_does_not_leak_into_other_request_log(
+    monkeypatch, tmp_path, source
+):
+    """Поиск файлов идёт вне _CONVERT_LOCK. Ядро печатало «не найдено»
+    в sys.stdout, а его в это время перехватывала конвертация другого
+    запроса: строка про чужой архив или папку попадала в её журнал.
+    Сообщение о пустом поиске – событием своего запроса."""
+    import asyncio
+    import threading
+
+    monkeypatch.setattr(gui_server, "_CONVERT_LOCK", asyncio.Lock())
+    a_started = threading.Event()
+    release_a = threading.Event()
+
+    def fake_convert_url(url, opts):
+        a_started.set()
+        print("MARKER_A")
+        release_a.wait(10)
+        return "fail"
+
+    monkeypatch.setattr(gui_server.core, "convert_url", fake_convert_url)
+
+    if source == "archive":
+        src = tmp_path / "empty.zip"
+        with zipfile.ZipFile(src, "w") as zf:
+            zf.writestr("notes.xyz", "не поддерживается")
+
+        async def search_b():
+            return [ev async for ev in gui_server._convert_archive(
+                src, gui_server._gui_opts(), "empty.zip")]
+        label = "empty.zip"
+    else:
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        monkeypatch.setattr(gui_server, "_has_tkinter", lambda: True)
+        monkeypatch.setattr(gui_server, "_native_pick",
+                            lambda kind: [str(empty)])
+
+        async def search_b():
+            resp = await gui_server.convert_picked(
+                kind="folder", force=False, frontmatter=True,
+                keep_images=False, pdf_tables="auto", only=None,
+            )
+            return [ev async for ev in resp.body_iterator]
+        label = str(empty)
+
+    async def scenario():
+        task_a = asyncio.create_task(gui_server._run_conversion(
+            gui_server._convert_url_with_capture, "http://a.test/a",
+            gui_server._gui_opts(),
+        ))
+        assert await asyncio.to_thread(a_started.wait, 5)
+        try:
+            events_b = await asyncio.wait_for(search_b(), 10)
+        finally:
+            release_a.set()
+        return await asyncio.wait_for(task_a, 10), events_b
+
+    res_a, events_b = asyncio.run(scenario())
+    assert res_a["log"] == "MARKER_A\n"
+    errors = [json.loads(ev[len("data: "):]) for ev in events_b]
+    errors = [e for e in errors if e["event"] == "error"]
+    assert errors == [{"event": "error", "file": label,
+                       "error": "No matching files found"}]

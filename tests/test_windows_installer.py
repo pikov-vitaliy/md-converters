@@ -251,6 +251,14 @@ def test_sendto_shortcut_gets_explicit_icon_location():
      "-Menu and -NoMenu cannot be used together."),
     (["-Lang", "de"], None, "-Lang requires en or ru."),
     (["-Lang", "de"], "ru", "Параметру -Lang нужно значение en или ru."),
+    # Явный -Lang – целиком en или ru: имя файла или локаль на его месте
+    # не включают русский (раньше доходило до проверки -Menu/-NoMenu).
+    (["-Lang", "ru.pdf", "-Menu", "-NoMenu"], None,
+     "-Lang requires en or ru."),
+    (["-Lang", "ru_RU.UTF-8", "-Menu", "-NoMenu"], None,
+     "-Lang requires en or ru."),
+    (["-Lang", "en-GB", "-Menu", "-NoMenu"], "ru",
+     "Параметру -Lang нужно значение en или ru."),
 ])
 def test_lang_param_and_env(tmp_path, monkeypatch, args, lang_env, msg):
     """-Lang выше MD_CONVERTERS_LANG, без обоих – английский. Проверка
@@ -285,6 +293,33 @@ def test_windows_powershell_gets_pwsh_hint(tmp_path, args, msg, cmd):
     assert done.returncode == 1, done.stdout + done.stderr
     assert msg in done.stdout, done.stdout
     assert cmd in done.stdout, done.stdout
+
+
+def test_nomenu_example_says_existing_items_are_removed():
+    """-NoMenu снимает ранее добавленные пункты (подготовительная фаза
+    4-pre идёт всегда). Пример обещал «контекстное меню не трогать» –
+    после него пропадали оба ярлыка «Отправить» и записи реестра."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    script = (ROOT / "install.ps1").read_text(encoding="utf-8-sig")
+    flat = " ".join(readme.split())
+    assert ("# Install only the commands, remove previously added context "
+            "menu items and # do not create new ones (CI / minimal): "
+            "pwsh -ExecutionPolicy Bypass -File .\\install.ps1 -NoMenu"
+            ) in flat
+    assert ("# Установить только команды, удалить ранее добавленные пункты "
+            "контекстного # меню и не создавать новые (CI / минимальная): "
+            "pwsh -ExecutionPolicy Bypass -File .\\install.ps1 -NoMenu"
+            ) in flat
+    example = " ".join(_section(
+        "install.ps1 -NoMenu\n", ".EXAMPLE").split())
+    assert example == (
+        "install.ps1 -NoMenu # Install the commands only; remove previously "
+        "added menu items # and do not create new ones. # Установить только "
+        "команды; удалить ранее добавленные пункты # и не создавать новые."
+    )
+    for text in (readme, script):
+        assert "leave the context menu alone" not in text
+        assert "контекстное меню не трогать" not in text
 
 
 def test_install_ps1_keeps_bom():

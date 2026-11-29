@@ -165,9 +165,28 @@ def test_parse_errors_follow_lang_given_after_them(capsys):
     )
 
     assert c._main(["--bogus", "--lang=ru"]) == 2
-    out = capsys.readouterr().out
-    # хвост — собственный английский текст argparse
-    assert out.startswith("[ошибка] Некорректные аргументы: ")
+    assert capsys.readouterr().out == (
+        "[ошибка] Некорректные аргументы: не распознано: --bogus\n"
+    )
+
+
+@pytest.mark.parametrize("argv, en, ru", [
+    (["x.html", "-o"],
+     "[error] Invalid arguments: argument -o/--output: "
+     "expected one argument\n",
+     "[ошибка] Некорректные аргументы: флагу -o/--output нужно "
+     "значение\n"),
+    (["--bogus", "x.html", "--zzz"],
+     "[error] Invalid arguments: unrecognized arguments: --bogus --zzz\n",
+     "[ошибка] Некорректные аргументы: не распознано: --bogus --zzz\n"),
+])
+def test_argparse_reasons_are_translated(argv, en, ru, capsys):
+    """Причина ошибки argparse – тоже на выбранном языке, а не только
+    префикс; английский текст прежний дословно."""
+    assert c._main(argv) == 2
+    assert capsys.readouterr().out == en
+    assert c._main(["--lang", "ru", *argv]) == 2
+    assert capsys.readouterr().out == ru
 
 
 @pytest.mark.parametrize("bad", [
@@ -224,6 +243,65 @@ def test_every_lang_flag_is_checked(flags, ru, capsys):
     неверное значение не проходит молча ни на каком месте. Ошибка – на
     языке первого флага, если он верный, иначе на языке окружения."""
     assert c._main(["x.html", *flags]) == 2
+    assert capsys.readouterr().out == (
+        "[ошибка] Флагу --lang нужно значение en или ru.\n" if ru
+        else "[error] --lang requires en or ru.\n"
+    )
+
+
+@pytest.mark.parametrize("lang_args", [["--lang", "ru"], ["--lang=ru"]])
+def test_lang_between_files_converts_both(lang_args, tmp_path, capsys):
+    """«tomd a.html --lang ru b.html»: раньше argparse обрывал список
+    файлов на флаге – код 2, «unrecognized arguments: b.html» и ни
+    одного .md."""
+    a, b = tmp_path / "a.html", tmp_path / "b.html"
+    a.write_text("<p>A</p>", encoding="utf-8")
+    b.write_text("<p>B</p>", encoding="utf-8")
+
+    assert c._main([str(a), *lang_args, str(b), "--no-sandbox"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Конвертирую a.html ...\n" in out
+    assert "Конвертирую b.html ...\n" in out
+    assert "Итого: сконвертировано 2 из 2.\n" in out
+    assert (tmp_path / "a.md").exists() and (tmp_path / "b.md").exists()
+
+
+def test_lang_after_value_flag_does_not_become_its_value(monkeypatch,
+                                                         capsys):
+    """--lang вынимается до argparse, но не из-под флага со значением:
+    иначе «-o --lang ru x.html» превращался в «-o x.html» – папка
+    вывода x.html и интерактивный режим вместо ошибки. Язык ошибки –
+    всё равно по этому --lang."""
+    monkeypatch.setattr(builtins, "input", _no_interactive)
+    assert c._main(["-o", "--lang", "ru", "x.html"]) == 2
+    assert capsys.readouterr().out == (
+        "[ошибка] Некорректные аргументы: флагу -o/--output нужно "
+        "значение\n"
+    )
+    assert c._main(["x.html", "--only", "--lang=en"]) == 2
+    assert capsys.readouterr().out == (
+        "[error] Invalid arguments: argument --only: "
+        "expected one argument\n"
+    )
+
+
+def test_lang_after_double_dash_is_a_file_name():
+    parsed = c._parse(["a.html", "--", "--lang", "ru", "--lang=en"])
+    assert parsed["errors"] == []
+    assert parsed["patterns"] == ["a.html", "--lang", "ru", "--lang=en"]
+
+
+@pytest.mark.parametrize("argv, ru", [
+    (["--help", "--lang", "de"], False),
+    (["-h", "--lang", "ru", "--lang", "xx"], True),
+    (["--version", "--lang", "ru.pdf"], True),
+    (["--lang=", "--version"], False),
+])
+def test_help_and_version_check_lang_too(argv, ru, capsys):
+    """Справка и версия выходят рано, но неверный --lang – всё равно
+    ошибка с кодом 2, а не код 0."""
+    assert c._main(argv) == 2
     assert capsys.readouterr().out == (
         "[ошибка] Флагу --lang нужно значение en или ru.\n" if ru
         else "[error] --lang requires en or ru.\n"
@@ -444,6 +522,26 @@ def test_interactive_lang_line_switches_rest_of_session(monkeypatch,
     )
     assert prompts == ["\nFile> ", "\nФайл> ", "\nФайл> "]
     assert md_i18n.get_lang() == "en"  # за пределы _main не ушло
+
+
+@pytest.mark.parametrize("line, error", [
+    ("--lang ru.pdf", "[ошибка] Флагу --lang нужно значение en или ru.\n"),
+    ("--lang de", "[error] --lang requires en or ru.\n"),
+    ("x.pdf --lang ru --lang xx",
+     "[ошибка] Флагу --lang нужно значение en или ru.\n"),
+])
+def test_interactive_rejected_lang_keeps_session_language(line, error,
+                                                          monkeypatch,
+                                                          capsys):
+    """Отклонённая строка не переключает язык сеанса: раньше после
+    «--lang ru.pdf» с ошибкой приглашение становилось «Файл>». Текст
+    самой ошибки – мягко по первому флагу, как у _main."""
+    prompts = _fake_input(monkeypatch, [line, ""])
+
+    assert c._main([]) == 0
+
+    assert capsys.readouterr().out.endswith(error)
+    assert prompts == ["\nFile> ", "\nFile> "]
 
 
 # --- тексты внутри Markdown-результата ------------------------------------

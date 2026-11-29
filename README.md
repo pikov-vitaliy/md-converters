@@ -249,7 +249,8 @@ pwsh -ExecutionPolicy Bypass -File .\install.ps1
 # Add the context menu items right away (no prompt):
 pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Menu
 
-# Install only the commands and leave the context menu alone (CI / minimal):
+# Install only the commands, remove previously added context menu items and
+# do not create new ones (CI / minimal):
 pwsh -ExecutionPolicy Bypass -File .\install.ps1 -NoMenu
 ```
 
@@ -1042,7 +1043,8 @@ pwsh -ExecutionPolicy Bypass -File .\install.ps1
 # Сразу добавить пункты в контекстное меню (без вопроса):
 pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Menu
 
-# Установить только команды, контекстное меню не трогать (CI / минимальная):
+# Установить только команды, удалить ранее добавленные пункты контекстного
+# меню и не создавать новые (CI / минимальная):
 pwsh -ExecutionPolicy Bypass -File .\install.ps1 -NoMenu
 ```
 
