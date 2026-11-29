@@ -20,6 +20,20 @@ from fastapi.testclient import TestClient  # noqa: E402
 import gui_server  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _english_window(monkeypatch):
+    """Язык окна по умолчанию — английский, что бы ни стояло в
+    окружении разработчика (MD_CONVERTERS_LANG) и что бы ни оставил
+    main() в другом тесте."""
+    monkeypatch.delenv("MD_CONVERTERS_LANG", raising=False)
+    monkeypatch.setattr(gui_server, "_default_lang", None)
+
+
+def _lang_headers(lang):
+    """X-Lang, как его шлёт окно; None — без заголовка (по умолчанию)."""
+    return {"X-Lang": lang} if lang else {}
+
+
 @pytest.fixture
 def client():
     """TestClient с localhost base_url (BLK-6+S1 middleware проходит)."""
@@ -667,7 +681,11 @@ def test_extract_archive_7z_forged_zero_header(tmp_path, monkeypatch):
         gui_server._extract_archive(arc, inner)
 
 
-def test_zip_over_cap_emits_error_event(client, monkeypatch):
+@pytest.mark.parametrize("lang, text", [
+    (None, "Could not extract the archive"),
+    ("ru", "распаковать архив"),
+])
+def test_zip_over_cap_emits_error_event(client, monkeypatch, lang, text):
     """M-1 end-to-end: zip-бомба сверх лимита → чистое error-событие
     (status 200, без 500/обрыва стрима). _convert_archive ловит
     ValueError из _extract_archive и отдаёт его как ошибку SSE."""
@@ -681,10 +699,11 @@ def test_zip_over_cap_emits_error_event(client, monkeypatch):
             "bomb.zip", io.BytesIO(buf.getvalue()),
             "application/zip",
         )},
+        headers=_lang_headers(lang),
     )
     assert r.status_code == 200
     assert '"error"' in r.text
-    assert "распаковать архив" in r.text
+    assert text in r.text
 
 
 def test_validate_out_dir_rejects_forbidden(tmp_path, monkeypatch):
@@ -906,7 +925,13 @@ def test_zip_folder_skips_archives(client):
     assert names == ["f/doc.md"]
 
 
-def test_archive_outdir_mkdir_conflict_is_not_skip(client, tmp_path):
+@pytest.mark.parametrize("lang, text", [
+    (None, "was not saved to the output folder"),
+    ("ru", "не сохранён в папку вывода"),
+])
+def test_archive_outdir_mkdir_conflict_is_not_skip(
+    client, tmp_path, lang, text
+):
     """Занятый файлом путь — это ошибка записи, а не «уже есть».
 
     mkdir тоже кидает FileExistsError; в общем try он выдавался бы
@@ -924,11 +949,12 @@ def test_archive_outdir_mkdir_conflict_is_not_skip(client, tmp_path):
             "application/zip",
         )},
         data={"out_dir": str(tmp_path), "force": "true"},
+        headers=_lang_headers(lang),
     )
     assert r.status_code == 200
     done = _done_events(r.text)[0]
     assert done["status"] == "fail"
-    assert "не сохранён в папку вывода" in done["error"]
+    assert text in done["error"]
     assert not done.get("note")
     assert done["output"] is None
     # сам результат по-прежнему скачивается
@@ -945,7 +971,13 @@ def _dir_link(link, target):
         os.symlink(target, link, target_is_directory=True)
 
 
-def test_archive_outdir_does_not_follow_junction(client, tmp_path):
+@pytest.mark.parametrize("lang, text", [
+    (None, "outside the output folder"),
+    ("ru", "за пределы папки вывода"),
+])
+def test_archive_outdir_does_not_follow_junction(
+    client, tmp_path, lang, text
+):
     """c1: копия из архива не уходит наружу через junction в out_dir.
 
     В папке вывода заранее лежит подпапка-junction на соседний
@@ -967,6 +999,7 @@ def test_archive_outdir_does_not_follow_junction(client, tmp_path):
             "application/zip",
         )},
         data={"out_dir": str(out_dir), "force": "true"},
+        headers=_lang_headers(lang),
     )
     assert r.status_code == 200
     assert list(outside.iterdir()) == []  # ни файлов, ни папок снаружи
@@ -974,7 +1007,7 @@ def test_archive_outdir_does_not_follow_junction(client, tmp_path):
     assert len(dones) == 2
     for done in dones:
         assert done["status"] == "fail"
-        assert "за пределы папки вывода" in done["error"]
+        assert text in done["error"]
         assert done["output"] is None
         assert done["download_id"]
 
@@ -1025,7 +1058,7 @@ def test_zip_folder_same_name_without_paths(client):
     assert "NOPATHB" in bodies
 
 
-def _archive_to_outdir(client, out_dir, force=False):
+def _archive_to_outdir(client, out_dir, force=False, lang=None):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("one.csv", "m,v\nFRESH,1\n")
@@ -1039,10 +1072,17 @@ def _archive_to_outdir(client, out_dir, force=False):
             "application/zip",
         )},
         data=data,
+        headers=_lang_headers(lang),
     )
 
 
-def test_archive_outdir_copy_respects_force(client, tmp_path):
+@pytest.mark.parametrize("lang, log_text, note_text", [
+    (None, "already exists", "was not overwritten"),
+    ("ru", "уже есть", "не перезаписан"),
+])
+def test_archive_outdir_copy_respects_force(
+    client, tmp_path, lang, log_text, note_text
+):
     """A5: копия .md из архива уважает «Перезаписывать существующие».
 
     Раньше dest.write_text затирал существующий файл безусловно —
@@ -1051,21 +1091,21 @@ def test_archive_outdir_copy_respects_force(client, tmp_path):
     dest = tmp_path / "one.md"
     dest.write_text("РУЧНАЯ ПРАВКА", encoding="utf-8")
 
-    r = _archive_to_outdir(client, tmp_path)
+    r = _archive_to_outdir(client, tmp_path, lang=lang)
     assert r.status_code == 200
     assert dest.read_text(encoding="utf-8") == "РУЧНАЯ ПРАВКА"
     done = _done_events(r.text)[0]
     assert done["status"] == "skip"
-    assert "already exists" in done["log"]
+    assert log_text in done["log"]
     # причина уходит в UI отдельным полем (без временных путей лога)
-    assert "не перезаписан" in done["note"]
+    assert note_text in done["note"]
     # сам результат всё равно доступен по кнопке скачивания
     assert done["download_id"]
     got = client.get(f"/api/download?dl_id={done['download_id']}")
     assert "FRESH" in got.text
 
     # с force — перезаписываем
-    r2 = _archive_to_outdir(client, tmp_path, force=True)
+    r2 = _archive_to_outdir(client, tmp_path, force=True, lang=lang)
     assert r2.status_code == 200
     assert "FRESH" in dest.read_text(encoding="utf-8")
     assert _done_events(r2.text)[0]["status"] == "ok"
@@ -1196,7 +1236,11 @@ def test_bad_out_dir_returns_400_url(client):
 @pytest.mark.skipif(
     os.name != "nt", reason="запретные корни заданы путями Windows"
 )
-def test_forbidden_out_dir_returns_400(client):
+@pytest.mark.parametrize("lang, text", [
+    (None, "Output folder cannot be inside"),
+    ("ru", "Папка вывода"),
+])
+def test_forbidden_out_dir_returns_400(client, lang, text):
     """Системная папка вывода (C:\\Windows) → 400, не запись в систему."""
     files = {
         "files": ("a.html", io.BytesIO(b"<p>x</p>"), "text/html"),
@@ -1205,9 +1249,10 @@ def test_forbidden_out_dir_returns_400(client):
         "/api/convert/files",
         data={"out_dir": "C:\\Windows"},
         files=files,
+        headers=_lang_headers(lang),
     )
     assert r.status_code == 400
-    assert "Папка вывода" in r.json()["error"]
+    assert text in r.json()["error"]
 
 
 def test_bad_only_returns_400_picked(client):
@@ -1333,8 +1378,14 @@ def test_sse_disconnect_keeps_lock_until_worker_ends(monkeypatch):
     assert sys.stdout is real_stdout
 
 
+@pytest.mark.parametrize("lang, text", [
+    (None, "Upload aborted"),
+    ("ru", "загрузка прервана"),
+])
 @pytest.mark.parametrize("second_ctype", [False, True])
-def test_upload_limit_stops_reading_body_early(monkeypatch, second_ctype):
+def test_upload_limit_stops_reading_body_early(
+    monkeypatch, second_ctype, lang, text
+):
     """c3: файл сверх лимита отвергается, не дочитывая тело.
 
     Раньше Starlette принимал multipart-часть во временный файл
@@ -1381,12 +1432,14 @@ def test_upload_limit_stops_reading_body_early(monkeypatch, second_ctype):
                         f"multipart/form-data; boundary={boundary}")
     if second_ctype:
         scope["headers"].append((b"content-type", b"text/plain"))
+    if lang:
+        scope["headers"].append((b"x-lang", lang.encode()))
     asyncio.run(gui_server.app(scope, receive, send))
     start = next(m for m in sent if m["type"] == "http.response.start")
     assert start["status"] == 413
     body = b"".join(m.get("body", b"") for m in sent
                     if m["type"] == "http.response.body")
-    assert "загрузка прервана" in json.loads(body)["error"]
+    assert text in json.loads(body)["error"]
     # шапка части + 4 куска до лимита + кусок, на котором он сработал
     assert state["read"] <= 6, f"прочитано {state['read']} из {len(chunks)}"
     assert saved == []
@@ -1467,3 +1520,70 @@ def test_upload_limit_long_boundary_is_400_not_crash():
         boundary, _multipart_csv(boundary, b"a,b\n1,2\n"), 64
     )
     assert status == 400
+
+
+@pytest.mark.parametrize("source", ["archive", "folder"])
+def test_empty_search_does_not_leak_into_other_request_log(
+    monkeypatch, tmp_path, source
+):
+    """Поиск файлов идёт вне _CONVERT_LOCK. Ядро печатало «не найдено»
+    в sys.stdout, а его в это время перехватывала конвертация другого
+    запроса: строка про чужой архив или папку попадала в её журнал.
+    Сообщение о пустом поиске – событием своего запроса."""
+    import asyncio
+    import threading
+
+    monkeypatch.setattr(gui_server, "_CONVERT_LOCK", asyncio.Lock())
+    a_started = threading.Event()
+    release_a = threading.Event()
+
+    def fake_convert_url(url, opts):
+        a_started.set()
+        print("MARKER_A")
+        release_a.wait(10)
+        return "fail"
+
+    monkeypatch.setattr(gui_server.core, "convert_url", fake_convert_url)
+
+    if source == "archive":
+        src = tmp_path / "empty.zip"
+        with zipfile.ZipFile(src, "w") as zf:
+            zf.writestr("notes.xyz", "не поддерживается")
+
+        async def search_b():
+            return [ev async for ev in gui_server._convert_archive(
+                src, gui_server._gui_opts(), "empty.zip")]
+        label = "empty.zip"
+    else:
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        monkeypatch.setattr(gui_server, "_has_tkinter", lambda: True)
+        monkeypatch.setattr(gui_server, "_native_pick",
+                            lambda kind: [str(empty)])
+
+        async def search_b():
+            resp = await gui_server.convert_picked(
+                kind="folder", force=False, frontmatter=True,
+                keep_images=False, pdf_tables="auto", only=None,
+            )
+            return [ev async for ev in resp.body_iterator]
+        label = str(empty)
+
+    async def scenario():
+        task_a = asyncio.create_task(gui_server._run_conversion(
+            gui_server._convert_url_with_capture, "http://a.test/a",
+            gui_server._gui_opts(),
+        ))
+        assert await asyncio.to_thread(a_started.wait, 5)
+        try:
+            events_b = await asyncio.wait_for(search_b(), 10)
+        finally:
+            release_a.set()
+        return await asyncio.wait_for(task_a, 10), events_b
+
+    res_a, events_b = asyncio.run(scenario())
+    assert res_a["log"] == "MARKER_A\n"
+    errors = [json.loads(ev[len("data: "):]) for ev in events_b]
+    errors = [e for e in errors if e["event"] == "error"]
+    assert errors == [{"event": "error", "file": label,
+                       "error": "No matching files found"}]

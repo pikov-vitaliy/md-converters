@@ -17,6 +17,11 @@
 //
 // Запуск: без аргументов или с «gui» — Web-GUI (откроется браузер);
 // иначе аргументы передаются команде tomd.
+//
+// Язык сообщений – как у Python-команд (md_i18n.py): английский по
+// умолчанию, русский – --lang ru (--lang=ru) или MD_CONVERTERS_LANG=ru,
+// флаг выше окружения. Флаг обёртка снимает с аргументов сама, а язык
+// передаёт окну и tomd одной переменной окружения MD_CONVERTERS_LANG.
 
 'use strict';
 
@@ -54,10 +59,103 @@ function say(msg) { process.stderr.write(`[md-converters] ${msg}\n`); }
 
 // Ошибка — исключением, а не process.exit: иначе не выполняется finally,
 // и блокировка установки остаётся висеть после обрыва сети.
-class UserError extends Error {}
+class UserError extends Error {
+  constructor(msg, exitCode = 1) {
+    super(msg);
+    this.exitCode = exitCode;
+  }
+}
 
 function fail(msg) {
   throw new UserError(msg);
+}
+
+// --- язык ---------------------------------------------------------------
+
+// 'RU', 'ru-RU', 'ru_RU.UTF-8' -> 'ru', как md_i18n.normalize(); прочее
+// -> null.
+function normLang(v) {
+  if (typeof v !== 'string') return null;
+  const head = v.trim().toLowerCase().replace(/_/g, '-')
+    .split('-')[0].split('.')[0];
+  return head === 'en' || head === 'ru' ? head : null;
+}
+
+let LANG = normLang(process.env.MD_CONVERTERS_LANG) || 'en';
+
+function t(en, ru) { return LANG === 'ru' ? ru : en; }
+
+// Значение флага --lang – только en или ru, регистр не важен. Мягкая
+// normLang – для MD_CONVERTERS_LANG: с ней за язык сошло бы имя файла
+// ru.pdf, забытое после --lang.
+function flagLang(v) {
+  if (typeof v !== 'string') return null;
+  const s = v.trim().toLowerCase();
+  return s === 'en' || s === 'ru' ? s : null;
+}
+
+// Флаги tomd со значением – convert_to_md._VALUE_FLAGS (сверяет
+// tests/test_npm_cli.py).
+const TOMD_VALUE_FLAGS = new Set([
+  '-o', '--output', '--only', '--pdf-tables', '--max-input-mb',
+  '--max-url-mb', '--url-timeout', '--conversion-timeout',
+]);
+
+// Отдаст ли tomd (argparse) токену tok следующий токен как значение,
+// как md_i18n._wants_value: флаг со значением целиком или группа
+// коротких флагов, где первый флаг со значением последний («-fo» –
+// -f и -o без значения). В «-ofoo», «-fofoo», «-fo=x» значение -o –
+// остаток токена.
+function wantsValue(tok) {
+  if (TOMD_VALUE_FLAGS.has(tok)) return true;
+  if (tok.length < 2 || tok[0] !== '-' || tok[1] === '-') return false;
+  if (tok.includes(' ')) return false; // как argparse: токен с пробелом – позиционный (папка «- Team memo»)
+  for (let j = 1; j < tok.length; j++) {
+    if (tok[j] === '=') return false;
+    if (!/^[A-Za-z]$/.test(tok[j])) return false;
+    if (TOMD_VALUE_FLAGS.has('-' + tok[j])) return j === tok.length - 1;
+  }
+  return false;
+}
+
+// Снимает --lang X и --lang=X с аргументов (до «--») и возвращает язык
+// первого флага, без флага – null. Иначе «md-converters --lang ru» без
+// файлов ушёл бы в tomd, а не в окно. Первый флаг включается сразу:
+// ошибка в следующем уже на его языке, как у tomd (peek_lang).
+// --lang сразу после флага со значением (-o, --only…) не трогаем, как
+// md_i18n.split_lang с _VALUE_FLAGS: иначе «-o --lang ru x.md» снимал
+// флаг, и tomd принимал x.md за папку вывода. То же после группы
+// коротких флагов с -o последним (-fo, -rfo) – см. wantsValue.
+function takeLang(args) {
+  let lang = null;
+  for (let i = 0; i < args.length && args[i] !== '--';) {
+    let v;
+    if (i > 0 && wantsValue(args[i - 1])) {
+      i++;
+      continue;
+    }
+    if (args[i] === '--lang') {
+      v = args[i + 1];
+      args.splice(i, 2);
+    } else if (args[i].startsWith('--lang=')) {
+      v = args[i].slice('--lang='.length);
+      args.splice(i, 1);
+    } else {
+      i++;
+      continue;
+    }
+    const n = flagLang(v);
+    if (!n) {
+      // Код 2 – как у tomd на неверные аргументы.
+      throw new UserError(t('[error] --lang requires en or ru.',
+        '[ошибка] Флагу --lang нужно значение en или ru.'), 2);
+    }
+    if (!lang) {
+      lang = n;
+      LANG = n;
+    }
+  }
+  return lang;
 }
 
 // Дочерний Python пишет в кодировке консоли (cp1252, cp866): путь
@@ -117,8 +215,8 @@ function findPython314() {
 }
 
 function installUv() {
-  say('Ставлю uv (менеджер Python от Astral) в ' +
-      path.join(ROOT, 'uv'));
+  say(t('Installing uv (the Python manager from Astral) to ',
+    'Ставлю uv (менеджер Python от Astral) в ') + path.join(ROOT, 'uv'));
   const env = Object.assign(baseEnv(), {
     UV_INSTALL_DIR: path.join(ROOT, 'uv'),
     UV_NO_MODIFY_PATH: '1',
@@ -144,7 +242,9 @@ function wheelPath() {
   const w = fs.existsSync(dir)
     ? fs.readdirSync(dir).filter((f) => f.endsWith('.whl')) : [];
   if (w.length !== 1) {
-    fail(`В пакете нет колеса Python (${dir}). Переустановите пакет.`);
+    fail(t(`No Python wheel found in the package (${dir}). ` +
+      'Reinstall the package.',
+      `В пакете нет колеса Python (${dir}). Переустановите пакет.`));
   }
   return path.join(dir, w[0]);
 }
@@ -186,22 +286,30 @@ function lock() {
       } catch (e2) { /* владелец ещё не записан или файл битый */ }
       const young = Date.now() - fs.statSync(l).mtimeMs < 2 * 60 * 1000;
       if ((other && alive(other.pid)) || (!other && young)) {
-        fail('Установка уже идёт в другом окне. Дождитесь её и ' +
-             'запустите снова.');
+        fail(t('Setup is already running in another window. Wait for ' +
+               'it to finish, then run again.',
+               'Установка уже идёт в другом окне. Дождитесь её и ' +
+               'запустите снова.'));
       }
       fs.rmSync(l, { recursive: true, force: true });
     }
   }
-  fail(`Не удалось захватить блокировку установки: ${l}`);
+  fail(t(`Could not acquire the setup lock: ${l}`,
+    `Не удалось захватить блокировку установки: ${l}`));
 }
 
 function install() {
   const req = path.join(HERE, 'requirements.txt');
   const whl = wheelPath();
-  if (!fs.existsSync(req)) fail(`В пакете нет ${req}. Переустановите.`);
-  say(`Первый запуск версии ${VERSION}: готовлю Python ${PY_MINOR} и ` +
-      'библиотеки (около 400 МБ, несколько минут).');
-  say(`Папка: ${HOME}`);
+  if (!fs.existsSync(req)) {
+    fail(t(`${req} is missing from the package. Reinstall the package.`,
+      `В пакете нет ${req}. Переустановите.`));
+  }
+  say(t(`First run of version ${VERSION}: setting up Python ${PY_MINOR} ` +
+      'and libraries (about 400 MB, a few minutes).',
+      `Первый запуск версии ${VERSION}: готовлю Python ${PY_MINOR} и ` +
+      'библиотеки (около 400 МБ, несколько минут).'));
+  say(t(`Folder: ${HOME}`, `Папка: ${HOME}`));
   const unlock = lock();
   try {
     // Старый маркер не должен пережить пересборку: иначе после обрыва
@@ -214,42 +322,58 @@ function install() {
     if (uv) {
       const env = uvEnv();
       if (!ok(uv, ['venv', '--python', PY_MINOR, VENV], { env })) {
-        fail('uv не смог создать окружение Python 3.14. Проверьте ' +
-             'интернет и прокси (HTTPS_PROXY).');
+        fail(t('uv could not create the Python 3.14 environment. Check ' +
+               'your internet connection and proxy (HTTPS_PROXY).',
+               'uv не смог создать окружение Python 3.14. Проверьте ' +
+               'интернет и прокси (HTTPS_PROXY).'));
       }
       if (!ok(uv, ['pip', 'install', '--python', VPY, '-r', req],
         { env })) {
-        fail('Не удалось поставить библиотеки. Проверьте интернет.');
+        fail(t('Could not install the libraries. Check your internet ' +
+               'connection.',
+               'Не удалось поставить библиотеки. Проверьте интернет.'));
       }
       if (!ok(uv, ['pip', 'install', '--python', VPY, '--no-deps', whl],
         { env })) {
-        fail('Не удалось поставить md-converters.');
+        fail(t('Could not install md-converters.',
+               'Не удалось поставить md-converters.'));
       }
     } else if (sysPy) {
-      say(`Использую системный Python: ${sysPy}`);
-      if (!ok(sysPy, ['-m', 'venv', VENV])) fail('Не создалось окружение.');
+      say(t(`Using system Python: ${sysPy}`,
+        `Использую системный Python: ${sysPy}`));
+      if (!ok(sysPy, ['-m', 'venv', VENV])) {
+        fail(t('Could not create the Python environment.',
+               'Не создалось окружение.'));
+      }
       if (!ok(VPY, ['-m', 'pip', 'install', '--disable-pip-version-check',
         '--require-hashes', '-r', req])) {
-        fail('Не удалось поставить библиотеки. Проверьте интернет.');
+        fail(t('Could not install the libraries. Check your internet ' +
+               'connection.',
+               'Не удалось поставить библиотеки. Проверьте интернет.'));
       }
       if (!ok(VPY, ['-m', 'pip', 'install', '--disable-pip-version-check',
         '--no-deps', whl])) {
-        fail('Не удалось поставить md-converters.');
+        fail(t('Could not install md-converters.',
+               'Не удалось поставить md-converters.'));
       }
     } else {
-      fail('Не нашёл Python 3.14 и не смог поставить uv. Поставьте ' +
-           'Python 3.14 с https://www.python.org/downloads/ (галочка ' +
-           '«Add python.exe to PATH») и запустите снова.');
+      fail(t('Python 3.14 not found and uv could not be installed. ' +
+             'Install Python 3.14 from https://www.python.org/downloads/ ' +
+             '(check "Add python.exe to PATH") and run again.',
+             'Не нашёл Python 3.14 и не смог поставить uv. Поставьте ' +
+             'Python 3.14 с https://www.python.org/downloads/ (галочка ' +
+             '«Add python.exe to PATH») и запустите снова.'));
     }
     if (!ok(VPY, ['-c', 'import convert_to_md, gui_server'],
       { quiet: true })) {
-      fail('Окружение собрано, но приложение не импортируется.');
+      fail(t('The environment is set up, but the app cannot be imported.',
+             'Окружение собрано, но приложение не импортируется.'));
     }
     fs.writeFileSync(MARK, JSON.stringify({
       version: VERSION, at: new Date().toISOString(),
     }));
     cleanupOld();
-    say('Готово.');
+    say(t('Done.', 'Готово.'));
   } finally {
     unlock();
   }
@@ -283,6 +407,7 @@ function cleanupOld() {
 
 function main() {
   const args = process.argv.slice(2);
+  const lang = takeLang(args);
   if (args[0] === '-V') args[0] = '--version';  // tomd знает только --version
   if (args[0] === '--version') {
     process.stdout.write(`md-converters ${VERSION} (npm)\n`);
@@ -300,10 +425,16 @@ function main() {
   const gui = args.length === 0 || args[0] === 'gui';
   const exe = path.join(BIN, (gui ? 'tomd-gui' : 'tomd') +
     (IS_WIN ? '.exe' : ''));
+  // Без флага язык окружения доходит до Python-команд сам.
+  const env = baseEnv();
+  if (lang) env.MD_CONVERTERS_LANG = lang;
   const r = spawnSync(exe, gui ? args.slice(1) : args, {
-    stdio: 'inherit', windowsHide: false, env: baseEnv(),
+    stdio: 'inherit', windowsHide: false, env,
   });
-  if (r.error) fail(`Не запустился ${exe}: ${r.error.message}`);
+  if (r.error) {
+    fail(t(`Could not start ${exe}: ${r.error.message}`,
+      `Не запустился ${exe}: ${r.error.message}`));
+  }
   return r.status === null ? 1 : r.status;
 }
 
@@ -311,5 +442,5 @@ try {
   process.exit(main());
 } catch (e) {
   say(e instanceof UserError ? e.message : String(e && e.stack || e));
-  process.exit(1);
+  process.exit(e instanceof UserError ? e.exitCode : 1);
 }

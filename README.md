@@ -1,8 +1,811 @@
-# md-converters – документы в Markdown
+# md-converters – documents to Markdown
+
+**English** · [Русский](#русский)
 
 [![npm](https://img.shields.io/npm/v/md-converters.svg)](https://www.npmjs.com/package/md-converters)
 [![CI](https://github.com/pikov-vitaliy/md-converters/actions/workflows/ci.yml/badge.svg)](https://github.com/pikov-vitaliy/md-converters/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+## English
+
+A local converter from documents to Markdown: PDF, Word, Excel, PowerPoint,
+HTML and web pages, CSV, JSON, XML, EPUB, Outlook emails, Jupyter notebooks,
+and archives containing them. Conversion runs on your computer. Markdown is
+easy to hand to language models, keep in a knowledge base (Obsidian, LightRAG
+and other RAG systems) and store in git.
+
+You can drag files into a browser window or run a command in the terminal.
+
+![md-converters: window in the light theme](docs/screenshots/gui-light.png)
+
+## Install in two commands
+
+All you need is [Node.js](https://nodejs.org/) 18 or later. You don't have to
+install Python. On first run, the package sets up Python 3.14 and the
+libraries on its own.
+
+On Windows, Node.js installs with one PowerShell command:
+
+```powershell
+winget install OpenJS.NodeJS.LTS
+```
+
+If Windows asks for permission to make changes, answer Yes. After the
+installation, close the terminal window and open a new one, or the `node` and
+`npm` commands won't be found. To check, run `node -v`. If winget is disabled
+on your computer, download the LTS installer from
+[nodejs.org](https://nodejs.org/) and run it with the default settings.
+
+```powershell
+npm install -g md-converters
+md-converters
+```
+
+Without arguments, `md-converters` opens a window in the browser. Drag in your
+documents, look at the result and download the `.md`. To run it without
+installing, use `npx md-converters`.
+
+With files as arguments, the program works like the `tomd` command:
+
+```powershell
+md-converters report.pdf
+md-converters documents\*.docx -o output
+md-converters --help
+```
+
+The result is shown right away, with tables and formatting:
+
+![Conversion result preview](docs/screenshots/gui-result.png)
+
+The ☾ button in the top right corner turns on the dark theme. By default, the
+window is dark in the evening and at night (from 20:00 to 07:00) and light
+during the day.
+
+![md-converters: window in the dark theme](docs/screenshots/gui-dark.png)
+
+**Language.** The window and the command messages are in English by
+default, and Russian is available everywhere. In the window, click RU
+next to the theme button (EN switches back); the browser remembers
+the choice. For the commands, add `--lang ru` (`--lang en` switches
+back). For example, `tomd report.pdf --lang ru` prints messages in
+Russian, and `md-converters --lang ru` opens the window in Russian
+unless a language was already picked with the RU/EN button (the saved
+choice wins). To make Russian the default for the commands, the window
+and the installer, set the `MD_CONVERTERS_LANG=ru` environment variable
+(in PowerShell: `setx MD_CONVERTERS_LANG ru`, then open a new terminal
+window). The installer also takes `-Lang ru`, which switches its
+messages and the File Explorer menu items to Russian:
+`pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Lang ru`. The menu
+items then convert with Russian messages (an `MD_CONVERTERS_LANG` you
+set yourself still decides), and the desktop shortcut starts the window
+with `--lang ru`.
+
+## What it does
+
+| Type | Formats |
+|-----|---------|
+| Documents | PDF, Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx` |
+| Web and data | HTML, web page by URL, CSV, JSON, XML, RSS, EPUB |
+| Other | Outlook `.msg`, Jupyter `.ipynb`, images (EXIF metadata, if [ExifTool](https://exiftool.org/) is installed; its path can be set with the `EXIFTOOL_PATH` variable) |
+| Archives | in the browser window: `.zip`, `.7z`, `.tar`. Without an output folder, you get a `.zip` with all the `.md` files; with one, the `.md` files go into it. On the command line, a `.zip` becomes a single `.md` |
+
+- **PDF.**
+  - Tables are extracted from the ruling lines on the page.
+  - Headers, footers and page numbers are removed.
+  - Broken Cyrillic is repaired, whether the cause is a damaged font table
+    (fixed using the glyph outlines of the embedded font, if that font is
+    installed on the system) or a typical encoding shift.
+  - For scans without a text layer, the program tells you that text
+    recognition (OCR) is needed.
+- **Word, Excel, PowerPoint** go through
+  [MarkItDown](https://github.com/microsoft/markitdown) from Microsoft;
+  Excel text cells ("00123", "NA") stay text.
+- **Security.** Links to internal network addresses are not fetched by
+  default; dangerous HTML in the result is neutralized, and code samples are
+  kept.
+- **Metadata.** Every `.md` starts with the source, the date and the tool; on
+  a repeat run, files that are already converted are skipped.
+
+## Author
+
+Vitaly Pikov – [pikov.expert](https://pikov.expert).
+Source code – [github.com/pikov-vitaliy/md-converters](https://github.com/pikov-vitaliy/md-converters).
+
+© 2026 Vitaly Pikov. Released under the [MIT License](LICENSE).
+
+---
+
+## npm installation in detail
+
+The first run takes a few minutes while the package prepares its environment
+(about 300 MB) in `%LOCALAPPDATA%\md-converters` (Linux and macOS:
+`~/.local/share/md-converters`). If [uv](https://docs.astral.sh/uv/) or
+Python 3.14 is already on the system, the package uses it. Otherwise it
+installs uv into the same folder with the official installer, leaves PATH
+unchanged, and uv downloads Python 3.14. Libraries are installed with the
+exact versions and hashes from `uv.lock`. On a corporate network with a
+proxy, set `HTTPS_PROXY`.
+
+- `md-converters --where` shows where the environment is;
+- `md-converters --reinstall` rebuilds the environment;
+- to remove everything, run `npm uninstall -g md-converters` and delete the
+  folder that `--where` shows.
+
+Installing without npm (the `tomd`, `pdf2md` and `html2md` commands and the
+File Explorer menu items) is covered below. `pdf2md` and `html2md` are `tomd`
+with a format filter. By default, the result is saved next to the source
+under the same name with the `.md` extension (or in a separate folder with
+the `-o` flag). If names clash (`report.docx` and `report.pdf` side by side),
+a `(2)` suffix is added.
+
+---
+
+## Folder contents
+
+```
+md-converters\
+├─ convert_to_md.py        – main script (all the logic)
+├─ install.ps1             – installer (dependencies + commands + Send To)
+├─ pyproject.toml          – for installing with pip (cross-platform)
+├─ uv.lock                 – dependency lockfile for development/CI
+├─ convert.ico             – icon for the context menu items
+├─ icon-source.png         – icon source for tools\make_icon.py
+├─ tools\                  – supporting SCA/license checks
+├─ README.md              – this guide
+├─ LICENSE                – MIT
+├─ .github\workflows\     – CI (GitHub Actions, smoke test)
+└─ examples\
+   ├─ sample-report.html  – sample input report
+   └─ sample-report.md    – what it looks like after conversion
+```
+
+---
+
+## Quick start (Windows)
+
+1. Open **PowerShell** in this folder (in File Explorer: right-click an empty
+   spot inside the folder → "Open in Terminal").
+2. Run the installer:
+
+   ```powershell
+   pwsh -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+3. Open a new PowerShell window (so the commands are picked up).
+4. Check it:
+
+   ```powershell
+   tomd .\examples\sample-report.html
+   ```
+
+That's it: `sample-report.md` appears next to the source file.
+
+---
+
+## Usage
+
+| Command | What it does |
+|---------|------------|
+| `tomd` | asks for a file, folder, glob or URL |
+| `tomd report.docx` | one file (the extension can be omitted) |
+| `tomd a.pdf b.xlsx c.html` | several files of any format |
+| `tomd *` | all supported documents in the current folder |
+| `tomd C:\reports` | all documents in the given folder |
+| `tomd C:\reports -r` | the same, plus all subfolders |
+| `tomd *.pdf -f` | overwrite existing `.md` files |
+| `tomd C:\reports -r -o C:\vault` | put the results into one folder (a knowledge base) |
+| `tomd C:\reports -r -o C:\vault --mirror` | keep the subfolder structure in `C:\vault` |
+| `tomd https://site/page` | convert a web page by URL |
+| `tomd https://site/page --url-timeout 10 --max-url-mb 20` | URL with limits |
+| `tomd http://127.0.0.1:8000 --allow-private-url` | allow a local URL explicitly |
+| `tomd folder --only docx,xlsx` | take only Word and Excel files |
+| `tomd report.pdf --pdf-tables off` | no table extraction from PDF |
+| `tomd report.docx --keep-images` | keep images as base64 |
+| `tomd report.html --unsafe-raw-markdown` | don't sanitize dangerous links/HTML |
+| `tomd report.pdf --max-input-mb 200 --conversion-timeout 300` | file limits |
+| `tomd report.pdf --no-sandbox` | no separate worker process |
+| `tomd report.html --no-frontmatter` | no YAML header |
+| `tomd --version` | show the tool version |
+| `tomd --help` | full help |
+
+```text
+PS C:\reports> tomd *
+Converting vulnerability-report.html ...
+Done: C:\reports\vulnerability-report.md
+Converting assessment.docx ...
+Done: C:\reports\assessment.md
+Converting register.xlsx ...
+Done: C:\reports\register.md
+Total: converted 3 of 3.
+```
+
+`pdf2md` and `html2md` work the same way, but with a glob or a folder they
+take only their own format: `pdf2md *` converts all PDFs in the folder,
+`html2md C:\site -r` only HTML.
+
+### Right-click in File Explorer (no terminal)
+
+By default, the `install.ps1` installer asks after installation whether to
+add context menu items. Adding them changes system state, so we don't create
+them without your explicit consent. If you answer "Y", File Explorer gets
+these items:
+
+- **Send to → "Convert to Markdown"** (right-click → Send to).
+- **Open with → "Convert to Markdown"** (right-click → Open with); in
+  Windows 11 22H2+ it sits next to WinRAR / VS Code / Notepad++.
+- **Show more options → "Convert to Markdown"** in Windows 11; in Windows 10
+  the item shows up right away in the context menu.
+
+All entries go to `HKCU\Software\Classes\...`, need no admin rights and apply
+only to the current user. Reinstalling is idempotent: with `-NoMenu` it
+removes the entries, and with `-Menu` it restores them.
+
+#### Install modes
+
+```powershell
+# Default (no flags): asks interactively after installation.
+pwsh -ExecutionPolicy Bypass -File .\install.ps1
+
+# Add the context menu items right away (no prompt):
+pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Menu
+
+# Install only the commands, remove previously added context menu items and
+# do not create new ones (CI / minimal):
+pwsh -ExecutionPolicy Bypass -File .\install.ps1 -NoMenu
+```
+
+---
+
+## Web GUI (optional)
+
+If you prefer a graphical interface to the console, there is a local web GUI
+built on FastAPI, with a drag-and-drop area, settings, and a Markdown preview
+with highlighted tables and code.
+
+### Installation
+
+```bash
+pip install ".[gui]"
+```
+
+Or use `install.ps1`, which creates an "MD Converter" shortcut on the desktop
+automatically if fastapi is already installed.
+
+### Launch
+
+```bash
+tomd-gui          # starts the server and opens the browser
+```
+
+Double-click the "MD Converter" shortcut to open the interface in the browser
+(no console window). When you close the tab, the server shuts down on its own
+after about a minute.
+
+A full guide to every button and checkbox is in
+[`docs/gui-guide.md`](docs/gui-guide.md). In the interface itself, hover over
+any item to see a tooltip.
+
+### Features
+
+- **Drag and drop** files or enter a URL
+- **From disk (in place)**: the "Choose files" / "Choose folder" buttons
+  open the native OS dialog and write the `.md` next to the source (a folder
+  is processed recursively). This way you can convert a folder in place from
+  the GUI itself, without typing paths by hand.
+- **Folder → ZIP**: pick a whole folder in the browser and get a single
+  archive of `.md` files with the subfolder structure kept.
+- **Archives**: an uploaded archive (`.zip`, `.7z`, `.tar`/`.tar.gz`/
+  `.tar.bz2`/`.tar.xz`) is unpacked, and each file inside is converted
+  separately. You get one `.zip` of `.md` files (with the structure kept)
+  instead of all the contents merged into one file. RAR is not supported (it
+  needs an external proprietary unpacker).
+- Settings: front matter, overwrite, images, PDF tables, formats; a
+  **"Skip SSL verification"** checkbox (off by default; meant for internal
+  HTTPS sites with a self-signed certificate; it removes MITM protection, so
+  turn it on only for trusted hosts).
+- Markdown **preview** (marked.js + DOMPurify for XSS protection); the YAML
+  header goes into a collapsible block.
+- Results are shown as cards: the file name spans the full width, with the
+  buttons and the path under it (a long name is not cut off); click the path
+  to copy it. Download files one by one or everything as an archive.
+- Settings are kept between runs (localStorage)
+- The server listens only on `127.0.0.1` and checks Host and Origin (CSRF)
+
+> You can also batch-convert a folder in place without the GUI:
+> right-click the folder in File Explorer → "Convert folder to
+> Markdown" (after `install.ps1`), or run `tomd "C:\folder" -r` in the console.
+
+---
+
+## What you get (sample output for `examples\sample-report.html`)
+
+The sample report is in Russian, so the output is in Russian too.
+
+```markdown
+---
+title: "Пример отчёта об уязвимостях — demo-project"
+source: "sample-report.html"
+source_name: "sample-report.html"
+source_path: "examples\\sample-report.html"
+source_id: "path:..."
+converted: 2026-06-10
+generator: tomd 2.1.0 (MarkItDown)
+---
+
+# Отчёт об уязвимостях — demo-project
+
+## Находки
+
+| Пакет | Уровень | Описание | Исправление |
+| --- | --- | --- | --- |
+| left-pad | критический | Удалённое выполнение кода | обновить до 1.3.0 |
+```
+
+---
+
+## Built-in safeguards and conveniences
+
+### 1. Overwrite protection
+
+If a source already has a `.md` next to it, the tool skips the source instead
+of silently overwriting the `.md`:
+
+```text
+[skip] report.md already exists (use -f / --force to overwrite)
+Total: converted 0 of 2, skipped 2.
+```
+
+This way, edits you made to the `.md` by hand are not lost. To overwrite, use
+`-f` / `--force`. In interactive mode, the tool asks once for the whole batch:
+
+```text
+2 file(s) already have a .md. Overwrite? (y = yes / Enter = skip):
+```
+
+### 2. Skipping build and tool folders with `-r`
+
+With recursion (`-r`), the tool skips folders that usually hold hundreds of
+unneeded files: `node_modules`, `.git`, `.next`, `dist`, `build`, `venv`,
+`.venv`, `__pycache__`, `.idea` and so on.
+
+### 3. Output folder `-o`
+
+`-o C:\vault` puts all `.md` files into one folder instead of next to their
+sources. This makes it easy to convert a tree of reports straight into a
+knowledge base or an Obsidian vault.
+
+When result names clash, a `(2)`, `(3)` suffix is added. This also works
+without `-o`: `report.docx` and `report.pdf` in the same folder give
+`report.md` and `report (2).md` instead of overwriting each other.
+
+If the original folder structure matters, add `--mirror` (or
+`--preserve-tree`):
+
+```powershell
+tomd C:\students -r -o C:\vault --mirror
+```
+
+Then `C:\students\ivanov\coursework.docx` goes to
+`C:\vault\ivanov\coursework.md`, and `C:\students\petrov\coursework.docx` to
+`C:\vault\petrov\coursework.md`. This works better for batches of reports,
+coursework and project folders where documents with the same name sit in
+different folders.
+
+### 4. Encoding auto-detection (HTML)
+
+If a tool produced HTML in `windows-1251` without a correct `<meta charset>`,
+the encoding is detected automatically, so Cyrillic text does not turn into
+mojibake:
+
+```text
+Done: C:\reports\gost-report.md (re-encoded from cp1251)
+```
+
+For HTML fetched by URL, the encoding from the `Content-Type` header
+(`charset=windows-1251`) is taken into account too. Under the HTML standard,
+it takes precedence over `<meta>` but yields to a BOM.
+
+### 5. Collapsing embedded images
+
+Word and HTML often embed images right in the document as huge base64 strings.
+By default they are replaced with a compact `![...]()` placeholder so the `.md`
+stays readable. Images are not extracted from PowerPoint at all. Instead,
+MarkItDown writes a link to a file that doesn't exist (`![](Picture5.jpg)`),
+and viewers show an `EntryNotFound` / `ENOENT` error in its place. Such stub
+links are collapsed into the placeholder too. To keep things as they were,
+use `--keep-images`.
+
+Invisible control characters are removed from the text along the way. For
+example, a line break inside a PowerPoint paragraph (vertical tab), which
+would show up as a little box in the `.md`, is replaced with a regular space.
+
+### 6. YAML front matter
+
+Each `.md` starts with a block giving the source and the date, which is handy
+in a knowledge base or Obsidian:
+
+```yaml
+---
+title: "Document title"
+source: "source-file-name.docx"
+source_name: "source-file-name.docx"
+source_path: "path\\to\\source-file-name.docx"
+source_id: "path:short-source-hash"
+converted: 2026-06-10
+generator: tomd 2.1.0 (MarkItDown)
+---
+```
+
+`title` comes from the document title (if there is one), `source_id` helps
+match same-named files from different folders on later runs with `-o`, and
+`generator` shows which command produced the file. To turn the block off, use
+`--no-frontmatter`. Without the header, there is nothing to match on. An
+existing `.md` without a header is treated as the result for the source with
+the same name, so a repeat run skips it and `-f` overwrites it (a `.md` whose
+header names a different source is still left alone).
+
+### 7. Safe Markdown cleanup
+
+By default, the tool neutralizes dangerous links and raw HTML that may have
+made it from the source HTML or document into the Markdown: `javascript:`,
+`vbscript:`, `file:`, dangerous `data:` links, inline handlers such as
+`onclick`/`onerror`, and `script`/`iframe`/`object`/`embed`/`style` tags.
+These tags are escaped, not cut out, so a `<script>` example on a slide or in
+a report stays visible as text but does not run. Code (```` ``` ```` and
+`~~~` fences with or without a language, inline `` `code` ``) is left alone,
+and JSON and XML are output in a code fence with a language, as data.
+
+This protects against accidentally opening harmful Markdown in Obsidian,
+VS Code preview, a static site or an LMS. It reduces the risk but does not
+replace a manual check before you publish materials externally.
+
+If the source is fully trusted and you need to keep the raw Markdown as is,
+use `--unsafe-raw-markdown`.
+
+### 8. Safe URL mode
+
+URLs are fetched with these protections by default:
+
+- only `http` and `https` are allowed;
+- `localhost`, `127.0.0.0/8`, `::1`, private/link-local/multicast and other
+  non-public addresses are blocked;
+- every redirect is checked again;
+- the default network timeout is 20 seconds;
+- the default maximum response size is 50 MB;
+- proxy environment variables are not used for these downloads.
+
+If you deliberately need a local address, for example to convert a local
+report page at `http://127.0.0.1:8000`, use the `--allow-private-url` flag.
+
+To change the limits, use the `--url-timeout SEC` and `--max-url-mb MB` flags.
+
+### 9. Local file limits
+
+By default, local documents are converted in a separate worker process. This
+helps contain a parser that hangs or gets too heavy on one file and lets the
+batch carry on with the next documents.
+
+Default protections:
+
+- maximum local file size: 100 MB;
+- timeout for converting one file: 120 seconds;
+- if a limit is exceeded, the file is marked as an error, and the other files
+  keep being processed.
+
+To change the limits, use the `--max-input-mb MB` and `--conversion-timeout SEC`
+flags. The `--no-sandbox` flag, kept for trusted scenarios and debugging,
+converts a local file in the main process.
+
+### 10. Tidy output and summary
+
+The Markdown is tidied up (trailing spaces, extra blank lines, whitespace at
+the start and end). For a batch, a summary is printed, and everything that
+failed is listed separately:
+
+```text
+Total: converted 2 of 3, failed 1.
+Failed to process:
+  - C:\reports\broken-file.pdf
+```
+
+---
+
+## Security model
+
+`md-converters` is meant to be run locally by a trusted user, but input
+documents, HTML and URLs are treated as potentially untrusted. This matters
+for materials from students, contractors, external LMSs, scanner reports and
+exports from unknown systems.
+
+Default protection model:
+
+- local files are checked for size before they are passed to a third-party
+  parser;
+- a local file is converted in a separate worker process with a timeout;
+- URLs are allowed only over `http`/`https`, private/loopback/link-local
+  addresses are blocked, and redirects are checked again;
+- network responses are read with a timeout and a size limit;
+- the output Markdown is cleaned of dangerous link schemes and raw HTML;
+- existing `.md` files are not overwritten without `--force`.
+
+Limitations:
+
+- the worker process is not a full OS sandbox with a separate user,
+  seccomp/AppContainer or a container;
+- the tool reduces the risk of active content in Markdown but does not replace
+  an editorial review before publishing to an LMS, a static site or a
+  knowledge base;
+- use `--allow-private-url`, `--unsafe-raw-markdown` and `--no-sandbox` only
+  for trusted local scenarios.
+
+For especially untrusted files, use a separate virtual machine or container
+with no access to sensitive folders and internal networks. This follows the
+least privilege and defense-in-depth principles (NIST SSDF PW.4/PW.8, OWASP
+SSRF Prevention, CWE-400/CWE-918).
+
+---
+
+## Format notes
+
+- **Tables.** HTML, Word (`.docx`) and Excel (`.xlsx`) store real table
+  structure, so they become clean Markdown tables. Word has one small quirk:
+  the top header row may come out empty, with the headers themselves placed
+  as the first body row (all the data is still there). Excel text cells are
+  output as is: `00123` and `NA` don't turn into `123` and `NaN`, and an empty
+  cell stays empty.
+- **PDF: tables via pdfplumber (by geometry).** In PDFs, tables are extracted
+  from the page geometry (ruling lines and the edges of shaded areas) with the
+  `pdfplumber` library, not from word coordinates as the standard MarkItDown
+  path does. This reliably turns ruled and borderless tables into clean
+  Markdown tables, separated from the prose (text and tables follow reading
+  order, with no duplication). The tool joins tables that continue onto the
+  next page (by the repeated header row) and drops false-positive tables
+  found in prose. The number of extracted tables is written to the front
+  matter: `pdf_tables: N`. To turn this off and go back to the standard
+  MarkItDown text, use `--pdf-tables off`. The method has limits. Tables with
+  no lines or shading at all, and scans (no geometry), are still best-effort;
+  only an OCR/ML extractor helps with those. A table row split across pages
+  in the middle of a cell is also not fully restored.
+- **Paragraphs and lists from PDF.** PDF text is split into lines by the
+  layout width, and each such line used to become a separate paragraph in
+  Markdown, so continuous text fell apart into scraps of a few words with a
+  blank line between them. Now the lines of one paragraph are joined, and
+  tables act as boundaries. List items ("и) …", "1) …", "– …") don't run
+  together. Each item starts on a new line, and a line break inside an item
+  stays soft. The text itself does not change; only the structure is fixed.
+- **Headers, footers and page numbers in PDF.** In multi-page PDFs (three
+  pages or more), the tool removes running headers and footers (document
+  number, version) and page numbers, which would otherwise end up in the
+  `.md` as separate lines in the middle of paragraphs. The decision is based
+  on position on the page. A line counts as a header or footer if it sits at
+  the top or bottom of the page (in the first or last three lines) on at
+  least half of the pages and on no fewer than five; being frequent is not
+  enough. A page number is a number in the same place that increases with
+  each page. This way, lines that repeat in the text ("ANSWER: B" in a quiz,
+  section subheadings), table row numbers, footnote markers and the year on
+  the title page are not lost.
+- **Box-drawing tables (`│┌┬┐├┼┤└┴┘─`) to Markdown.** Tables drawn with
+  box-drawing characters right in the text (generators and AI tools often
+  insert them) are detected and converted into proper Markdown tables
+  (otherwise they fall apart in a Markdown viewer). This works for any format
+  and does not affect plain text or ready-made tables with ASCII `|`.
+- **Code, commands and configs from PDF to code blocks (` ``` `).** Lines with
+  commands (`sudo …`, `lsblk -f`), SQL (`CREATE …`), configs
+  (`wal_level = logical`), paths and output are wrapped in code blocks.
+  Otherwise a viewer swallows `<…>` placeholders as HTML tags, turns `#`
+  comments into headings, and renders output lines (`|-vda2 …`) as broken
+  tables. Detection works line by line (Russian prose is left alone); real
+  tables are not wrapped.
+- **PDF without a text layer (scans).** If a PDF consists of scanned pages
+  without OCR, MarkItDown extracts empty or garbage Markdown. The tool checks
+  the PDF itself through pypdfium2, not only the Markdown output. This avoids
+  a false `absent` on Russian PDFs, where pdfminer/MarkItDown may extract
+  little text or garbage. If PDFium extracted full text but MarkItDown gave an
+  almost empty result, the tool uses the PDFium text as a fallback. It also
+  recognizes a systematically broken font map, where Russian letters come out
+  as digits and Latin letters (`о1еспеGении` → `обеспечении`, `инDормаFии` →
+  `информации`). The repair turns on only when there are many such words
+  across the whole document. The map is chosen for each line separately,
+  because footnotes in such documents are set in a second font shifted by
+  four letters (`<ECB?P;B64A<я` → `использования`), and the shared map garbled
+  them instead of decoding them. Trailing `:` and `;` count as punctuation,
+  not as the letters `к`/`л` (`доверия;`, not `довериял`); but if the letter
+  completes a word that appears whole elsewhere in the document, the repair
+  keeps it. There are two passes. Words restored in the first pass serve as
+  evidence for the second, so a word with no surviving Russian letter
+  (`<>4C;59`) gets fixed if the same word was fixed somewhere in the document
+  thanks to a surviving letter. In the second font, the capitals `Р`..`Я` map
+  to printable punctuation (`Р` is a space, `С` is `!`), so they are restored
+  only with evidence: the capitalized word has to occur in the document more
+  often than without the capital (`« азработка` → `«Разработка`), and an
+  abbreviation has to be found whole (`Ф!"ЭК` → `ФСТЭК`). Without evidence,
+  the character stays punctuation, so that real spaces and `С/С++` are not
+  damaged. When the layer is missing, a yellow warning
+  `[warning] file.pdf: PDF without a text layer ...` is printed to stderr, and
+  the result is marked in the front matter as `pdf_text_layer: absent`. The
+  `.md` file is still created so that batch processing is not blocked. To get
+  the text recognized, open the PDF in ABBYY FineReader or run
+  `ocrmypdf file.pdf file-ocr.pdf` (Tesseract must be installed) and convert
+  `file-ocr.pdf` again; then you get `pdf_text_layer: present`.
+- **Images.** Embedded images (base64) are collapsed into a `![...]()`
+  placeholder by default so the `.md` stays readable. The image files
+  themselves are not extracted from PowerPoint (`.pptx`); broken stub links
+  are replaced with the placeholder as well. The `--keep-images` flag keeps
+  embedded images (HTML/DOCX) as they are, and for PDF it also extracts
+  raster images page by page (through `pypdfium2`) and appends them to the
+  end of the `.md` in "Images from page N" sections;
+  without the flag, PDF images are left alone. With images, the `.md` is
+  self-contained but noticeably heavier.
+
+---
+
+## Moving to another computer
+
+1. **Copy the whole `md-converters` folder** wherever you like. Any path
+   works, because the installer points the commands to the place where you
+   put it.
+
+2. **Install Python 3.14** if you don't have it yet. Download it from
+   <https://www.python.org/downloads/> and check
+   **"Add python.exe to PATH"** during installation. To check, run
+   `python --version`.
+
+3. **Run the installer** from the package folder:
+
+   ```powershell
+   pwsh -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+   It does the rest by itself: finds Python, installs the current
+   `md-converters` package from this folder together with its dependencies,
+   registers the `tomd` / `pdf2md` / `html2md` commands, asks whether to add
+   the File Explorer context menu items (Send to, Open with, Show more
+   options), and runs a check on the sample.
+
+4. **Open a new PowerShell window** and start using it.
+
+You can run the installer again. It removes the old lines and writes new ones.
+
+### Installing with pip (any OS: Windows / macOS / Linux)
+
+```bash
+pip install .
+tomd path/to/file.docx
+```
+
+The `tomd`, `pdf2md` and `html2md` commands appear as regular console tools
+(the Send To item is Windows-only and comes from `install.ps1`).
+
+---
+
+## Development, SBOM and SCA
+
+Development uses `uv.lock`, which pins the transitive dependencies for
+Python 3.14 on Windows and Linux. This is needed for reproducible releases,
+SCA and license control.
+
+Basic checks:
+
+```powershell
+python -m pip install "uv>=0.11,<0.12"
+uv sync --frozen
+uv run --frozen tomd --version
+uv run --frozen python -m py_compile convert_to_md.py gui_server.py md_i18n.py tools/supply_chain_report.py tools/i18n_check.py
+uv run --frozen ruff check convert_to_md.py md_i18n.py tests tools
+uv run --frozen pytest -q
+```
+
+Checking the release contents:
+
+```powershell
+uv lock --check
+uv --quiet export --format requirements.txt --no-dev --no-emit-project --locked --output-file requirements-runtime-audit.txt
+uv --quiet export --format requirements.txt --all-groups --no-emit-project --locked --output-file requirements-dev-audit.txt
+uv --quiet export --format cyclonedx1.5 --no-dev --locked --output-file cyclonedx-runtime-sbom.json
+uv --quiet export --format cyclonedx1.5 --all-groups --locked --output-file cyclonedx-dev-sbom.json
+uv sync --frozen --no-dev
+uv run --frozen --no-dev python tools/supply_chain_report.py --output supply-chain-licenses.json --fail-on-forbidden
+uv run --frozen pip-audit --progress-spinner off -r requirements-runtime-audit.txt
+uv run --frozen pip-audit --progress-spinner off -r requirements-dev-audit.txt
+```
+
+What you get:
+
+- `cyclonedx-runtime-sbom.json`: CycloneDX SBOM of the runtime dependencies;
+- `cyclonedx-dev-sbom.json`: CycloneDX SBOM of the development environment
+  (runtime + dev tools);
+- `requirements-runtime-audit.txt`: lock export of the runtime graph for
+  `pip-audit`;
+- `requirements-dev-audit.txt`: lock export of the development graph for
+  `pip-audit`;
+- `supply-chain-licenses.json`: license inventory from the metadata of the
+  installed runtime packages.
+
+In CI, these files are published as artifacts of the `supply-chain` job.
+Local one-off SBOMs and reports can be regenerated before handing over the
+package or before an audit; the sources of the checks (`uv.lock`, `tools/`,
+the workflow) are kept in the repository.
+
+Files generated in the repository root (`cyclonedx-*.json`,
+`requirements-*-audit.txt`, `supply-chain-licenses.json`) are listed in
+`.gitignore`, so a stray local SCA run won't end up in a commit outside the
+agreed process. The paper trail of official release audits is kept in one
+place, `docs/vibe-audit/evidence/<YYYY-MM-DD>/`, with one subfolder per date.
+
+Ideas that did not make it into the current version (OCR for scans, a preset
+"for checking student work", dropping `.msg` from the dependencies) are
+collected in `docs/vibe-audit/future-ideas.md`. These are notes for the
+future, not a plan.
+
+By default, the license policy blocks strong copyleft and licenses with
+unwanted restrictions: AGPL/GPL/LGPL, SSPL, Commons Clause, Sleepycat.
+For now, `UNKNOWN` is treated as a note for manual review, not as an
+automatic build failure.
+
+Dependabot is set up to open weekly PRs for Python dependencies and GitHub
+Actions. Updates have to go through the same CI: lockfile, tests, SBOM,
+`pip-audit` and the license check.
+
+---
+
+## Troubleshooting
+
+**`install.ps1 cannot be loaded because running scripts is disabled...`**
+Run it with the policy bypassed for this file only:
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+**`Python 3.14 not found`**: install Python with the "Add to PATH" box checked and
+run the installer again. The installer ignores the Microsoft Store stub.
+
+**Commands are not found**: open a new PowerShell window or run
+`. $PROFILE`.
+
+**You moved the folder or updated Python**: run `install.ps1` again from the
+new folder.
+
+**Send to shows a gear instead of the icon**: recreate the menu items:
+```powershell
+pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Menu
+```
+The installer explicitly writes `convert.ico` to the shortcut's
+`IconLocation`. If File Explorer keeps an old cache, restart `explorer.exe` or
+sign out of Windows and sign back in.
+
+**Excel/Word files don't convert**: you need the dependencies installed with
+the format extras (the installer does this):
+`python -m pip install "markitdown[pdf,docx,pptx,xlsx,xls,outlook]>=0.1.0,<1.0.0"`.
+
+---
+
+## Uninstalling
+
+1. Open your profile with `notepad $PROFILE` and delete the block between
+   `# >>> md-converters >>>` and `# <<< md-converters <<<`.
+2. Delete the "Convert to Markdown" shortcut ("Конвертировать в Markdown"
+   after a Russian installation with `-Lang ru`) from the
+   `shell:sendto` folder (Win+R → `shell:sendto`).
+3. Optionally, run `python -m pip uninstall markitdown` and delete the package
+   folder.
+
+---
+
+## Requirements (summary)
+
+- **Python 3.14** (on Windows, with "Add to PATH" checked). Python 3.15 is not
+  supported yet because MarkItDown doesn't support it.
+- The **`markitdown[pdf,docx,pptx,xlsx,xls,outlook]`** package (0.1.x), which
+  the installer adds automatically. `[all]` is not used because it pulls in
+  Azure cloud clients and speech recognition, which aren't needed here.
+- For the commands and the Send To item on Windows: **PowerShell 7.2+**
+  (`pwsh`; install it with `winget install Microsoft.PowerShell`).
+
+---
+
+## Русский
+
+[English](#english) · **Русский**
 
 Локальный конвертер документов в Markdown: PDF, Word, Excel, PowerPoint,
 HTML и веб-страницы, CSV, JSON, XML, EPUB, письма Outlook, Jupyter и архивы
@@ -13,7 +816,7 @@ RAG-системы) и хранить в git.
 Можно перетащить файлы в окно браузера, а можно работать командой в
 терминале.
 
-![md-converters: окно в светлой теме](docs/screenshots/gui-light.png)
+![md-converters: окно в светлой теме](docs/screenshots/gui-light-ru.png)
 
 ## Установка за две команды
 
@@ -51,12 +854,28 @@ md-converters --help
 
 Результат показывается сразу, с таблицами и разметкой:
 
-![Превью результата конвертации](docs/screenshots/gui-result.png)
+![Превью результата конвертации](docs/screenshots/gui-result-ru.png)
 
 Тёмная тема включается кнопкой ☾ в правом верхнем углу. По умолчанию
 вечером и ночью (с 20:00 до 07:00) окно тёмное, днём – светлое.
 
-![md-converters: окно в тёмной теме](docs/screenshots/gui-dark.png)
+![md-converters: окно в тёмной теме](docs/screenshots/gui-dark-ru.png)
+
+**Язык.** Окно и сообщения команд по умолчанию на английском, русский
+доступен везде. В окне нажмите RU рядом с кнопкой темы (обратно – EN),
+браузер запоминает выбор. У команды – флаг `--lang ru` (обратно –
+`--lang en`): `tomd отчёт.pdf --lang ru` пишет сообщения по-русски,
+примеры вывода в блоках ниже – с этим флагом. `md-converters --lang ru`
+открывает окно на русском, если язык ещё не выбирали кнопкой RU/EN:
+сохранённый выбор сильнее флага. Чтобы русский был по умолчанию у команд,
+окна и установщика, задайте переменную окружения `MD_CONVERTERS_LANG=ru`
+(в PowerShell: `setx MD_CONVERTERS_LANG ru`, затем откройте новое окно
+терминала). Установщику язык задаёт и флаг `-Lang ru` – по-русски будут
+его сообщения и пункты меню Проводника:
+`pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Lang ru`. Тогда и
+конвертация из пунктов меню пишет сообщения по-русски (если вы задали
+`MD_CONVERTERS_LANG`, решает она), а ярлык на рабочем столе запускает
+окно с `--lang ru`.
 
 ## Что умеет
 
@@ -202,12 +1021,13 @@ PS C:\reports> tomd *
 По умолчанию установщик `install.ps1` **спрашивает** после установки,
 добавлять ли пункты в контекстное меню — это изменение системного
 состояния, и без явного согласия мы их не создаём. Если отвечаете «Y»,
-после установки в Проводнике появятся:
+после установки в Проводнике появятся пункты «Convert to Markdown»
+(с `-Lang ru` – «Конвертировать в Markdown»):
 
-- **Send to → «Конвертировать в Markdown»** (правый клик → Отправить).
-- **Open with → «Конвертировать в Markdown»** (правый клик → Открыть
+- **Send to → «Convert to Markdown»** (правый клик → Отправить).
+- **Open with → «Convert to Markdown»** (правый клик → Открыть
   с помощью) — Win11 22H2+ рядом с WinRAR / VS Code / Notepad++.
-- **Show more options → «Конвертировать в Markdown»** — в Win11; в Win10
+- **Show more options → «Convert to Markdown»** — в Win11; в Win10
   пункт виден сразу в коротком меню.
 
 Все записи — в `HKCU\Software\Classes\...`, без админ-прав, только для
@@ -223,7 +1043,8 @@ pwsh -ExecutionPolicy Bypass -File .\install.ps1
 # Сразу добавить пункты в контекстное меню (без вопроса):
 pwsh -ExecutionPolicy Bypass -File .\install.ps1 -Menu
 
-# Установить только команды, контекстное меню не трогать (CI / минимальная):
+# Установить только команды, удалить ранее добавленные пункты контекстного
+# меню и не создавать новые (CI / минимальная):
 pwsh -ExecutionPolicy Bypass -File .\install.ps1 -NoMenu
 ```
 
@@ -255,7 +1076,7 @@ tomd-gui          # старт сервера + авто-открытие бра
 автоматически (примерно через минуту).
 
 📖 **Полная справка по каждой кнопке и галочке** —
-[`docs/gui-guide.md`](docs/gui-guide.md). А в самом интерфейсе наведите
+[`docs/gui-guide.md`](docs/gui-guide.md#русский). А в самом интерфейсе наведите
 курсор на любой пункт — всплывёт подсказка.
 
 ### Возможности
@@ -285,8 +1106,9 @@ tomd-gui          # старт сервера + авто-открытие бра
 - Сервер слушает только `127.0.0.1`, проверяет Host и Origin (CSRF)
 
 > Для пакетной конвертации папки «на месте» есть и не-GUI пути:
-> правый клик по папке в Проводнике → «Конвертировать папку в
-> Markdown» (после `install.ps1`), либо в консоли `tomd "C:\папка" -r`.
+> правый клик по папке в Проводнике → «Convert folder to Markdown»
+> (после `install.ps1`; с `-Lang ru` – «Конвертировать папку в
+> Markdown»), либо в консоли `tomd "C:\папка" -r`.
 
 ---
 
@@ -300,7 +1122,7 @@ source_name: "sample-report.html"
 source_path: "examples\\sample-report.html"
 source_id: "path:..."
 converted: 2026-06-10
-generator: tomd 2.0.3 (MarkItDown)
+generator: tomd 2.1.0 (MarkItDown)
 ---
 
 # Отчёт об уязвимостях — demo-project
@@ -399,7 +1221,7 @@ source_name: "имя-исходного-файла.docx"
 source_path: "путь\\к\\имя-исходного-файла.docx"
 source_id: "path:короткий-хэш-источника"
 converted: 2026-06-10
-generator: tomd 2.0.3 (MarkItDown)
+generator: tomd 2.1.0 (MarkItDown)
 ---
 ```
 
@@ -587,7 +1409,8 @@ Markdown прибирается (хвостовые пробелы, лишние
   найтись целой (`Ф!"ЭК` → `ФСТЭК`). Без улики символ остаётся
   пунктуацией, чтобы не пострадали настоящие пробелы и `С/С++`.
   При отсутствии слоя печатается в stderr жёлтое предупреждение
-  `[warning] file.pdf: PDF without a text layer ...`, а результат
+  `[внимание] file.pdf: PDF без текстового слоя ...` (на английском –
+  `[warning] file.pdf: PDF without a text layer ...`), а результат
   помечается в front-matter как `pdf_text_layer: absent`. Сам файл `.md`
   при этом создаётся, чтобы не блокировать пакетную обработку. Для
   распознавания откройте PDF в ABBYY FineReader или запустите
@@ -656,8 +1479,8 @@ tomd path/to/file.docx
 python -m pip install "uv>=0.11,<0.12"
 uv sync --frozen
 uv run --frozen tomd --version
-uv run --frozen python -m py_compile convert_to_md.py tools/supply_chain_report.py
-uv run --frozen ruff check convert_to_md.py tests tools
+uv run --frozen python -m py_compile convert_to_md.py gui_server.py md_i18n.py tools/supply_chain_report.py tools/i18n_check.py
+uv run --frozen ruff check convert_to_md.py md_i18n.py tests tools
 uv run --frozen pytest -q
 ```
 
@@ -722,7 +1545,7 @@ Actions. Обновления должны проходить через тот 
 pwsh -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-**`Python не найден`** — установите Python с галочкой «Add to PATH» и запустите
+**`Python 3.14 не найден`** — установите Python с галочкой «Add to PATH» и запустите
 установщик снова. Заглушку из Microsoft Store установщик игнорирует.
 
 **Команды не находятся** — откройте **новое** окно PowerShell или выполните
@@ -749,8 +1572,9 @@ Windows и войдите снова.
 
 1. Откройте профиль: `notepad $PROFILE` и удалите блок между
    `# >>> md-converters >>>` и `# <<< md-converters <<<`.
-2. Удалите ярлык «Конвертировать в Markdown» из папки
-   `shell:sendto` (Win+R → `shell:sendto`).
+2. Удалите ярлык «Convert to Markdown» (после установки с `-Lang ru` —
+   «Конвертировать в Markdown») из папки `shell:sendto` (Win+R →
+   `shell:sendto`).
 3. При желании: `python -m pip uninstall markitdown` и удалите папку комплекта.
 
 ---
@@ -764,46 +1588,3 @@ Windows и войдите снова.
   Azure и распознавание речи, которые здесь не нужны.
 - Для команд и пункта Send To на Windows — **PowerShell 7.2+** (`pwsh`,
   ставится: `winget install Microsoft.PowerShell`).
-
----
-
-## In English
-
-`md-converters` is a universal **document → Markdown** tool built on
-[MarkItDown](https://github.com/microsoft/markitdown). One command — `tomd` —
-detects the format by extension and converts PDF, HTML, Word (`.docx`),
-Excel (`.xlsx`), PowerPoint (`.pptx`), CSV, JSON, XML, EPUB, Outlook `.msg`,
-Jupyter notebooks, RSS, and web pages by URL.
-
-**Install (Windows):** run `install.ps1` (PowerShell 7.2+) — it installs
-`markitdown[pdf,docx,pptx,xlsx,xls,outlook]>=0.1.0,<1.0.0`, registers the
-`tomd` / `pdf2md` / `html2md` commands in your PowerShell profile, and
-**prompts** whether to add a right-click *Send to → Convert to Markdown*
-entry plus the corresponding entries in the main context menu (`Open with`
-in Windows 11 22H2+, `Show more options` in Windows 11 / direct menu in
-Windows 10). Pass `-Menu` to install without the prompt, or `-NoMenu` to
-install commands only (no registry changes). All context menu entries are
-in `HKCU\Software\Classes\...` — no admin rights required.
-
-**Install (any OS):** `pip install .` exposes `tomd`, `pdf2md`, `html2md`.
-
-**Usage:**
-
-```text
-tomd report.docx                # one file (output next to it)
-tomd *                          # every document in the folder
-tomd C:\reports -r -o C:\vault  # whole tree into one folder
-tomd C:\reports -r -o C:\vault --mirror  # preserve folders under vault
-tomd https://site/page          # a web page
-tomd folder --only docx,xlsx    # filter by type
-tomd report.pdf --pdf-tables off  # disable PDF table extraction
-```
-
-Glob / folder / recursive input (skips `node_modules`, `.git`), overwrite
-protection (`-f`), YAML front-matter, HTML encoding auto-detection, base64
-image collapsing (`--keep-images` keeps raw), tidy output, and a summary with
-a list of failures. `pdf2md` / `html2md` are the same tool restricted to one
-format. Tables convert cleanly from HTML / Word / Excel; PDF tables are
-extracted by geometry via `pdfplumber` (cross-page joins, prose filtering,
-`pdf_tables: N` in front-matter; `--pdf-tables off` to disable). Fully
-borderless tables and scans remain best-effort.

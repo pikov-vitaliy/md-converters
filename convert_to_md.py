@@ -41,6 +41,9 @@ Flags:
                        per-file conversion timeout (default 120).
     --no-sandbox       convert local files in the main process.
     --no-frontmatter   do not add the YAML header (source/converted).
+    --lang LANG        en (default) | ru. Language of messages, help and
+                       labels added to the Markdown. Without the flag,
+                       MD_CONVERTERS_LANG is used.
 
 Output: same name with .md extension (next to the source or in -o folder).
 With -o --mirror, relative subfolders are kept under the output folder. On
@@ -74,6 +77,8 @@ from datetime import date, datetime
 from email.message import Message
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
+
+import md_i18n
 
 # pypdfium2 используется для PDF-диагностики (число страниц и независимая
 # проверка текстового слоя). При отсутствии библиотеки остальная
@@ -115,9 +120,239 @@ except ImportError:
     MarkItDown = None
 
 
+# --------------------------------------------------------------------------
+# Язык сообщений (md_i18n): английский по умолчанию, русский — по
+# --lang ru или MD_CONVERTERS_LANG=ru. Ключ каталога — английский шаблон
+# дословно, поэтому английский вывод прежний: на него опираются тесты и
+# пользователи. Русские тексты — из git 32b2c20 (до перевода интерфейса
+# на английский); строки, появившиеся позже, переведены в той же манере.
+# --------------------------------------------------------------------------
+
+# Русская справка — перевод __doc__; сам __doc__ остаётся английским.
+# Колонка флагов та же: описание с 24-й позиции.
+HELP_RU = """\
+Универсальная конвертация документов в Markdown (MarkItDown, Microsoft).
+
+Понимает формат по расширению: PDF, HTML, Word (.docx), Excel (.xlsx),
+PowerPoint (.pptx), CSV, JSON, XML, EPUB, Outlook (.msg), Jupyter (.ipynb),
+RSS, а также веб-страницы по URL.
+
+Использование:
+    python convert_to_md.py                      — интерактивный режим.
+    python convert_to_md.py file.docx [...]      — конкретные файлы.
+    python convert_to_md.py *                    — все документы в папке.
+    python convert_to_md.py C:\\reports -r        — папка и вложенные.
+    python convert_to_md.py https://site/page    — веб-страница по URL.
+
+Флаги:
+    -r, --recursive    обходить вложенные папки (node_modules/.git и т.п.
+                       пропускаются автоматически).
+    -f, --force        перезаписывать существующие .md (по умолчанию они
+                       пропускаются, чтобы не затереть правки).
+    -o, --output DIR   складывать .md в эту папку, а не рядом с исходником.
+    --mirror, --preserve-tree
+                       вместе с -o сохранять структуру исходных папок
+                       внутри DIR.
+    --only EXT[,EXT]   при маске/папке брать только эти расширения
+                       (например: --only pdf  или  --only docx,xlsx).
+    --pdf-tables MODE  auto (по умолчанию) | off. Таблицы PDF извлекаются
+                       через pdfplumber по геометрии страницы. 'off'
+                       возвращает штатный текст MarkItDown.
+    --keep-images      не трогать картинки: оставить base64 и ссылки-
+                       заглушки картинок из .pptx (по умолчанию они
+                       сворачиваются в компактный плейсхолдер).
+    --unsafe-raw-markdown
+                       не очищать потенциально опасные ссылки/HTML в
+                       выходном Markdown (для доверенных источников).
+    --allow-private-url
+                       разрешить URL на localhost/private/link-local адреса.
+    --url-timeout SEC  timeout сетевой загрузки URL (по умолчанию 20).
+    --max-url-mb MB    максимум данных URL-ответа (по умолчанию 50).
+    --max-input-mb MB  максимум размера локального файла (по умолчанию 100).
+    --conversion-timeout SEC
+                       timeout конвертации одного локального файла
+                       (по умолчанию 120).
+    --no-sandbox       конвертировать локальные файлы в основном процессе.
+    --no-frontmatter   не добавлять YAML-блок (source/converted) в начало.
+    --lang LANG        en (по умолчанию) | ru. Язык сообщений, справки и
+                       подписей, которые добавляются в Markdown. Без флага
+                       язык берётся из MD_CONVERTERS_LANG.
+
+Результат: то же имя, расширение .md (рядом с исходником или в папке -o).
+С -o --mirror структура подпапок сохраняется в папке результата. При
+совпадении имён результата добавляется суффикс " (2)", " (3)"...
+Расширение при вводе можно не указывать. Кодировка HTML (UTF-8, cp1251 и
+др.) определяется автоматически.
+"""
+
+_RU = {
+    "markitdown is not installed. Install it with:":
+        "Библиотека markitdown не установлена. Установите командой:",
+    # --only: ошибки разбора расширений
+    "extension cannot start with '-': {raw}":
+        "расширение не может начинаться с '-': {raw}",
+    "extension contains a path separator: {raw}":
+        "расширение содержит путь: {raw}",
+    "extension contains a control character: {raw}":
+        "расширение содержит управляющий символ: {raw}",
+    "invalid extension: {raw}":
+        "недопустимое расширение: {raw}",
+    # Поиск файлов
+    "[error] No matching files found in subfolders {root}.":
+        "[ошибка] В подпапках {root} подходящих файлов не найдено.",
+    "[error] No matching files found in folder {root}.":
+        "[ошибка] В папке {root} подходящих файлов не найдено.",
+    "[error] No matching files for pattern {token}.":
+        "[ошибка] По маске {token} подходящих файлов не найдено.",
+    # Тексты, которые попадают в сам Markdown-результат
+    "### Images from page {page}":
+        "### Картинки страницы {page}",
+    "![page {page}, image {n}]":
+        "![страница {page}, картинка {n}]",
+    "_(remaining images omitted: size limit exceeded)_":
+        "_(картинки обрезаны: превышен лимит размера)_",
+    "embedded image":
+        "встроенное изображение",
+    # Ход конвертации и пометки в строке «Done»
+    "Done: {target}{extra}":
+        "Готово: {target}{extra}",
+    "re-encoded from {enc}":
+        "перекодировано из {enc}",
+    "PDF font mapping fixed by glyph outlines ({count} glyph(s))":
+        "карта шрифта PDF исправлена по контурам глифов (глифов: {count})",
+    "Converting {name} ...":
+        "Конвертирую {name} ...",
+    "{count} table(s) via pdfplumber":
+        "таблиц через pdfplumber: {count}",
+    "[error] Failed to convert {name}: {exc}":
+        "[ошибка] Не удалось конвертировать {name}: {exc}",
+    "repaired broken Cyrillic PDF font mapping":
+        "исправлена повреждённая карта кириллических шрифтов PDF",
+    "text via pypdfium2":
+        "текст через pypdfium2",
+    ("[warning] {name}: PDF without a text layer "
+     "(only images / scan, {pages} page(s)). "
+     "Open in ABBYY FineReader or run "
+     "`ocrmypdf {name} {stem}-ocr.pdf` (requires Tesseract)."):
+        ("[внимание] {name}: PDF без текстового слоя "
+         "(только картинки или скан, страниц: {pages}). "
+         "Откройте в ABBYY FineReader или запустите "
+         "`ocrmypdf {name} {stem}-ocr.pdf` "
+         "(нужен установленный Tesseract)."),
+    "[error] Failed to write {name}: {exc}":
+        "[ошибка] Не удалось записать {name}: {exc}",
+    # Числовые флаги
+    "{name} must be a number":
+        "{name} должен быть числом",
+    "{name} must be a finite number":
+        "{name} должен быть конечным числом",
+    "{name} must be greater than 0":
+        "{name} должен быть больше 0",
+    "{name} is too large":
+        "{name}: слишком большое значение",
+    # Загрузка URL
+    "failed to resolve host {hostname!r}":
+        "не удалось разрешить host {hostname!r}",
+    "only http and https URLs are supported":
+        "поддерживаются только http и https URL",
+    "URL must contain a hostname":
+        "URL должен содержать имя хоста",
+    ("URL points to a non-public address ({sample}); "
+     "use --allow-private-url only for trusted local scenarios"):
+        ("URL указывает на непубличный адрес ({sample}); "
+         "используйте --allow-private-url только для доверенного "
+         "сценария"),
+    "URL response exceeds the limit ({declared} bytes > {max_bytes})":
+        "URL-ответ больше лимита ({declared} байт > {max_bytes})",
+    "URL response exceeds the limit ({max_bytes} bytes)":
+        "URL-ответ больше лимита ({max_bytes} байт)",
+    "URL mode requires the 'requests' package":
+        "для URL-режима нужен пакет requests",
+    "redirect without a Location header":
+        "редирект без заголовка Location",
+    "too many redirects":
+        "слишком много редиректов",
+    # Дочерний процесс конвертации
+    "[error] Conversion timeout for {name} ({seconds} sec)":
+        "[ошибка] Таймаут конвертации {name} ({seconds} сек.)",
+    "[error] Worker for {name} produced non-UTF-8 output: {exc}":
+        "[ошибка] Worker {name} вывел не UTF-8 данные: {exc}",
+    "[error] Invalid internal worker invocation":
+        "[ошибка] Некорректный внутренний worker-вызов",
+    "[error] Invalid worker options: {exc}":
+        "[ошибка] Некорректные worker-настройки: {exc}",
+    # Файл и URL
+    "[error] File not found: {path}":
+        "[ошибка] Файл не найден: {path}",
+    "[warning] {name} — format not in the filter list, trying anyway.":
+        "[внимание] {name} — формат вне списка, пробую как есть.",
+    "[skip] {name} already exists (use -f / --force to overwrite)":
+        "[пропуск] {name} уже есть (-f / --force для перезаписи)",
+    "[error] {name} exceeds the size limit ({mb} MB)":
+        "[ошибка] {name} больше лимита ({mb} МБ)",
+    "Downloading {url} ...":
+        "Загружаю {url} ...",
+    "[error] Failed to download {url}: {exc}":
+        "[ошибка] Не удалось загрузить {url}: {exc}",
+    # Итог прогона
+    "converted {ok} of {total}":
+        "сконвертировано {ok} из {total}",
+    "skipped {count}":
+        "пропущено {count}",
+    "failed {count}":
+        "ошибок {count}",
+    "Total: {parts}.":
+        "Итого: {parts}.",
+    "Failed to process:":
+        "Не удалось обработать:",
+    # Разбор аргументов
+    "[error] Invalid arguments: {exc}":
+        "[ошибка] Некорректные аргументы: {exc}",
+    "[error] -o/--output requires a folder path.":
+        "[ошибка] Флагу -o/--output нужен путь к папке.",
+    "[error] --mirror/--preserve-tree requires -o/--output.":
+        "[ошибка] Флагу --mirror/--preserve-tree нужен -o/--output.",
+    "[error] --only requires extensions, e.g.: --only pdf,docx.":
+        "[ошибка] Флагу --only нужны расширения, например: --only pdf,docx.",
+    "[error] Invalid --only: {exc}":
+        "[ошибка] Некорректный --only: {exc}",
+    "[error] {exc}":
+        "[ошибка] {exc}",
+    "[error] --pdf-tables requires auto or off.":
+        "[ошибка] Флагу --pdf-tables нужно значение auto или off.",
+    "[error] --lang requires en or ru.":
+        "[ошибка] Флагу --lang нужно значение en или ru.",
+    "argument {flag}: expected one argument":
+        "флагу {flag} нужно значение",
+    "unrecognized arguments: {args}":
+        "не распознано: {args}",
+    "argument {flag}: ignored explicit argument {value}":
+        "флаг {flag} не принимает значение {value}",
+    # Интерактивный режим
+    "=== Universal converter -> Markdown ===":
+        "=== Универсальный конвертер -> Markdown ===",
+    "Enter a file, folder, glob, or URL and press Enter.":
+        "Введите файл, папку, маску или URL и нажмите Enter.",
+    "Formats: PDF, HTML, Word, Excel, PowerPoint, CSV, etc.":
+        "Форматы: PDF, HTML, Word, Excel, PowerPoint, CSV и др.",
+    "Examples:  *   |   C:\\reports -r   |   https://site/page":
+        "Примеры:  *   |   C:\\reports -r   |   https://site/page",
+    "Empty line or Ctrl+C to exit.":
+        "Пустая строка или Ctrl+C — выход.",
+    "\nFile> ":
+        "\nФайл> ",
+    ("{count} file(s) already have a .md. "
+     "Overwrite? (y = yes / Enter = skip): "):
+        ("{count} файл(ов) уже имеют .md. "
+         "Перезаписать? (y = да / Enter = пропустить): "),
+}
+
+tr = md_i18n.translator(_RU)
+
+
 def _missing_markitdown() -> None:
     # Не [all]: он тянет облачные клиенты и распознавание речи.
-    print("markitdown is not installed. Install it with:")
+    print(tr("markitdown is not installed. Install it with:"))
     print('  pip install "markitdown[pdf,docx,pptx,xlsx,xls,outlook]'
           '>=0.1.9,<1.0.0"')
     sys.exit(1)
@@ -201,7 +436,7 @@ _HTML_HTTP_EQUIV_CHARSET = re.compile(
 _CYRILLIC_ENCODINGS = ("cp1251", "koi8-r", "cp866", "mac_cyrillic")
 
 _converter = None
-__version__ = "2.0.3"
+__version__ = "2.1.0"
 
 
 def _md() -> MarkItDown:
@@ -283,17 +518,20 @@ def _suffix_set(spec: str) -> set[str]:
         if not part:
             continue
         if part.startswith("-"):
-            raise ValueError(f"extension cannot start with '-': {raw}")
+            raise ValueError(
+                tr("extension cannot start with '-': {raw}", raw=raw))
         if any(ch in part for ch in ("/", "\\", ":")):
-            raise ValueError(f"extension contains a path separator: {raw}")
+            raise ValueError(
+                tr("extension contains a path separator: {raw}", raw=raw))
         if any(ord(ch) < 32 for ch in part):
-            raise ValueError(f"extension contains a control character: {raw}")
+            raise ValueError(tr(
+                "extension contains a control character: {raw}", raw=raw))
         if part.startswith("*."):
             part = part[1:]
         if part.startswith("."):
             part = part[1:]
         if not _EXTENSION.fullmatch(part):
-            raise ValueError(f"invalid extension: {raw}")
+            raise ValueError(tr("invalid extension: {raw}", raw=raw))
         result.add("." + part)
     return result
 
@@ -316,7 +554,10 @@ def _excluded(path: Path) -> bool:
 
 
 def scan_dir(root: Path, recursive: bool,
-             suffixes: set[str]) -> list[Path]:
+             suffixes: set[str], *, quiet: bool = False) -> list[Path]:
+    """quiet: без печати «не найдено». Окну: его поиск идёт в потоке
+    без перехвата stdout, и печать попадала в журнал чужого запроса,
+    чью конвертацию перехватывал redirect_stdout."""
     files: list[Path] = []
     if recursive:
         for dirpath, dirnames, filenames in os.walk(root):
@@ -328,9 +569,15 @@ def scan_dir(root: Path, recursive: bool,
         for item in root.iterdir():
             if item.is_file() and item.suffix.lower() in suffixes:
                 files.append(item)
-    if not files:
-        where = "subfolders" if recursive else "folder"
-        print(f"[error] No matching files found in {where} {root}.")
+    if not files and not quiet:
+        # Две целые фразы, а не подстановка слова: по-русски «папка»
+        # согласуется с фразой («В подпапках …», «В папке …»).
+        if recursive:
+            print(tr("[error] No matching files found in subfolders "
+                     "{root}.", root=root))
+        else:
+            print(tr("[error] No matching files found in folder {root}.",
+                     root=root))
     return sorted(files)
 
 
@@ -353,15 +600,19 @@ def _gather_glob(pattern: str, recursive: bool,
 
 
 def collect(token: str, recursive: bool,
-            suffixes: set[str]) -> list[Path]:
-    """Раскрывает имя/папку/маску в список путей к файлам."""
+            suffixes: set[str], *, quiet: bool = False) -> list[Path]:
+    """Раскрывает имя/папку/маску в список путей к файлам.
+
+    quiet: ничего не печатать (окно сообщает «не найдено» сам, в SSE
+    своего запроса; см. scan_dir).
+    """
     token = token.strip().strip('"').strip("'")
     if not token:
         return []
 
     path = Path(token)
     if path.is_dir():
-        return scan_dir(path, recursive, suffixes)
+        return scan_dir(path, recursive, suffixes, quiet=quiet)
     if path.is_file():  # литеральное имя важнее маски: бывают файлы с [
         return [path]
 
@@ -374,8 +625,9 @@ def collect(token: str, recursive: bool,
             else:
                 pattern = str(parent / "**" / path.name)
         files = _gather_glob(pattern, recursive or "**" in pattern, suffixes)
-        if not files:
-            print(f"[error] No matching files for pattern {token}.")
+        if not files and not quiet:
+            print(tr("[error] No matching files for pattern {token}.",
+                     token=token))
         return files
 
     # обычное имя: расширение можно не вводить
@@ -2259,16 +2511,16 @@ def _pdf_images_markdown(path: Path) -> str:
             finally:
                 page.close()
             if imgs:
-                lines = [f"### Картинки страницы {i + 1}"]
+                lines = [tr("### Images from page {page}", page=i + 1)]
                 for n, b64 in enumerate(imgs, 1):
                     lines.append(
-                        f"![страница {i + 1}, картинка {n}]"
-                        f"(data:image/png;base64,{b64})"
+                        tr("![page {page}, image {n}]", page=i + 1, n=n)
+                        + f"(data:image/png;base64,{b64})"
                     )
                 sections.append("\n\n".join(lines))
             if capped:
                 sections.append(
-                    "_(картинки обрезаны: превышен лимит размера)_"
+                    tr("_(remaining images omitted: size limit exceeded)_")
                 )
                 break
     finally:
@@ -2277,7 +2529,7 @@ def _pdf_images_markdown(path: Path) -> str:
 
 
 def _img_placeholder(match: re.Match) -> str:
-    alt = _markdown_label(match.group("alt") or "embedded image")
+    alt = _markdown_label(match.group("alt") or tr("embedded image"))
     return f"![{alt}]()"
 
 
@@ -2809,7 +3061,7 @@ def _emit(target: Path, result, source: str, frontmatter: bool,
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     extra = f" ({note})" if note else ""
-    print(f"Done: {target}{extra}")
+    print(tr("Done: {target}{extra}", target=target, extra=extra))
 
 
 # --------------------------------------------------------------------------
@@ -2994,7 +3246,7 @@ def _convert_reencoded(raw: bytes) -> tuple:
             os.unlink(tmp)
         except OSError:
             pass
-    return result, f"re-encoded from {enc}"
+    return result, tr("re-encoded from {enc}", enc=enc)
 
 
 def _data_language(suffix: str | None,
@@ -3219,14 +3471,14 @@ def _positive_float(value: str, name: str) -> float:
     try:
         number = float(value)
     except ValueError as exc:
-        raise ValueError(f"{name} must be a number") from exc
+        raise ValueError(tr("{name} must be a number", name=name)) from exc
     # float() принимает «nan» и «inf»: nan проходил проверку `<= 0`, и
     # дальше _build_opts падал на int(nan) (inf — на OverflowError),
     # а тайм-ауты уходили в настройки бесконечными.
     if not math.isfinite(number):
-        raise ValueError(f"{name} must be a finite number")
+        raise ValueError(tr("{name} must be a finite number", name=name))
     if number <= 0:
-        raise ValueError(f"{name} must be greater than 0")
+        raise ValueError(tr("{name} must be greater than 0", name=name))
     return number
 
 
@@ -3236,7 +3488,7 @@ def _positive_mb(value: str, name: str) -> float:
     number = _positive_float(value, name)
     size = number * 1024 * 1024
     if not math.isfinite(size) or size >= 2 ** 63:
-        raise ValueError(f"{name} is too large")
+        raise ValueError(tr("{name} is too large", name=name))
     return number
 
 
@@ -3259,26 +3511,28 @@ def _resolved_ips(hostname: str) -> set[str]:
     try:
         infos = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise ValueError(f"failed to resolve host {hostname!r}") from exc
+        raise ValueError(tr("failed to resolve host {hostname!r}",
+                            hostname=hostname)) from exc
     return {info[4][0] for info in infos}
 
 
 def _check_url_allowed(url: str, allow_private: bool) -> None:
     parsed = urlparse(url)
     if parsed.scheme.lower() not in {"http", "https"}:
-        raise ValueError("only http and https URLs are supported")
+        raise ValueError(tr("only http and https URLs are supported"))
     if not parsed.hostname:
-        raise ValueError("URL must contain a hostname")
+        raise ValueError(tr("URL must contain a hostname"))
     if allow_private:
         return
     blocked = [ip for ip in _resolved_ips(parsed.hostname)
                if not _is_public_ip(ip)]
     if blocked:
         sample = ", ".join(sorted(blocked)[:3])
-        raise ValueError(
-            f"URL points to a non-public address ({sample}); "
-            "use --allow-private-url only for trusted local scenarios"
-        )
+        raise ValueError(tr(
+            "URL points to a non-public address ({sample}); "
+            "use --allow-private-url only for trusted local scenarios",
+            sample=sample,
+        ))
 
 
 def _read_limited_response(response, max_bytes: int) -> bytes:
@@ -3289,10 +3543,11 @@ def _read_limited_response(response, max_bytes: int) -> bytes:
         except ValueError:
             declared = None
         if declared is not None and declared > max_bytes:
-            raise ValueError(
-                f"URL response exceeds the limit "
-                f"({declared} bytes > {max_bytes})"
-            )
+            raise ValueError(tr(
+                "URL response exceeds the limit "
+                "({declared} bytes > {max_bytes})",
+                declared=declared, max_bytes=max_bytes,
+            ))
 
     chunks = []
     total = 0
@@ -3301,10 +3556,10 @@ def _read_limited_response(response, max_bytes: int) -> bytes:
             continue
         total += len(chunk)
         if total > max_bytes:
-            raise ValueError(
-                f"URL response exceeds the limit "
-                f"({max_bytes} bytes)"
-            )
+            raise ValueError(tr(
+                "URL response exceeds the limit ({max_bytes} bytes)",
+                max_bytes=max_bytes,
+            ))
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -3317,7 +3572,8 @@ def _download_url(url: str, timeout: float, max_bytes: int,
     try:
         import requests
     except ImportError as exc:
-        raise ValueError("URL mode requires the 'requests' package") from exc
+        raise ValueError(
+            tr("URL mode requires the 'requests' package")) from exc
     if not verify_ssl:
         # явный opt-in: гасим InsecureRequestWarning от urllib3
         try:
@@ -3358,7 +3614,8 @@ def _download_url(url: str, timeout: float, max_bytes: int,
                 if 300 <= response.status_code < 400:
                     location = response.headers.get("location")
                     if not location:
-                        raise ValueError("redirect without a Location header")
+                        raise ValueError(
+                            tr("redirect without a Location header"))
                     current = urljoin(prepared.url, location)
                     continue
                 response.raise_for_status()
@@ -3370,7 +3627,7 @@ def _download_url(url: str, timeout: float, max_bytes: int,
                 return data, final_url, suffix, content_type
             finally:
                 response.close()
-        raise ValueError("too many redirects")
+        raise ValueError(tr("too many redirects"))
     finally:
         session.close()
 
@@ -3442,8 +3699,8 @@ def _convert_file_to_target(path: Path, target: Path, opts: dict,
             try:
                 return _convert_file_to_target_from(
                     path, src, target, opts, suffix, source_id,
-                    f"PDF font mapping fixed by glyph outlines "
-                    f"({count} glyph(s))",
+                    tr("PDF font mapping fixed by glyph outlines "
+                       "({count} glyph(s))", count=count),
                 )
             finally:
                 shutil.rmtree(src.parent, ignore_errors=True)
@@ -3457,7 +3714,7 @@ def _convert_file_to_target_from(path: Path, src: Path, target: Path,
                                  glyph_note: str | None) -> str:
     """src — что читать (для PDF может быть исправленной копией), path —
     исходный файл: его имя в сообщениях и в front matter."""
-    print(f"Converting {path.name} ...")
+    print(tr("Converting {name} ...", name=path.name))
     result = None
     note = glyph_note
     # PDF: сначала пытаемся извлечь таблицы по геометрии (pdfplumber).
@@ -3470,7 +3727,8 @@ def _convert_file_to_target_from(path: Path, src: Path, target: Path,
             pdf_result = None
         if pdf_result is not None:
             result = pdf_result
-            tables_note = f"{pdf_result.pdf_tables} table(s) via pdfplumber"
+            tables_note = tr("{count} table(s) via pdfplumber",
+                             count=pdf_result.pdf_tables)
             note = f"{note}; {tables_note}" if note else tables_note
     if result is None:
         try:
@@ -3478,7 +3736,8 @@ def _convert_file_to_target_from(path: Path, src: Path, target: Path,
             if data_note:
                 note = f"{note}; {data_note}" if note else data_note
         except Exception as exc:
-            print(f"[error] Failed to convert {path.name}: {exc}")
+            print(tr("[error] Failed to convert {name}: {exc}",
+                     name=path.name, exc=exc))
             return "fail"
         if suffix == ".pdf":
             # Фолбэк MarkItDown идёт мимо _clean_pdf_text:
@@ -3499,7 +3758,7 @@ def _convert_file_to_target_from(path: Path, src: Path, target: Path,
         repaired = _repair_broken_cyrillic_pdf_text(result.text_content)
         if repaired != result.text_content:
             result = _TextResult(result, repaired)
-            repair_note = "repaired broken Cyrillic PDF font mapping"
+            repair_note = tr("repaired broken Cyrillic PDF font mapping")
             note = f"{note}; {repair_note}" if note else repair_note
 
     # PDF-специфичная диагностика: image-only / scan-only PDF.
@@ -3528,7 +3787,7 @@ def _convert_file_to_target_from(path: Path, src: Path, target: Path,
                 clean = _clean_pdf_text(clean, page_count).strip()
                 if clean:
                     result = _TextResult(result, clean + "\n")
-                    fallback_note = "text via pypdfium2"
+                    fallback_note = tr("text via pypdfium2")
                     note = (
                         f"{note}; {fallback_note}"
                         if note else fallback_note
@@ -3539,11 +3798,12 @@ def _convert_file_to_target_from(path: Path, src: Path, target: Path,
             )
             if pdf_text_layer == "absent":
                 print(
-                    f"[warning] {path.name}: PDF without a text layer "
-                    f"(only images / scan, {page_count} page(s)). "
-                    f"Open in ABBYY FineReader or run "
-                    f"`ocrmypdf {path.name} {path.stem}-ocr.pdf` "
-                    f"(requires Tesseract).",
+                    tr("[warning] {name}: PDF without a text layer "
+                       "(only images / scan, {pages} page(s)). "
+                       "Open in ABBYY FineReader or run "
+                       "`ocrmypdf {name} {stem}-ocr.pdf` "
+                       "(requires Tesseract).",
+                       name=path.name, pages=page_count, stem=path.stem),
                     file=sys.stderr,
                 )
         escaped = _escape_table_rows(result.text_content)
@@ -3570,7 +3830,8 @@ def _convert_file_to_target_from(path: Path, src: Path, target: Path,
               safe_markdown=not opts.get("unsafe_raw_markdown", False),
               pdf_text_layer=pdf_text_layer)
     except OSError as exc:
-        print(f"[error] Failed to write {target.name}: {exc}")
+        print(tr("[error] Failed to write {name}: {exc}",
+                 name=target.name, exc=exc))
         return "fail"
     return "ok"
 
@@ -3582,6 +3843,9 @@ def _worker_payload(opts: dict) -> str:
         "unsafe_raw_markdown": opts.get("unsafe_raw_markdown", False),
         "tool": opts["tool"],
         "pdf_tables": opts.get("pdf_tables", "auto"),
+        # Язык — явно: окно выбирает его на каждый запрос, а
+        # унаследованная переменная окружения у работника общая.
+        "lang": md_i18n.get_lang(),
     }
     return json.dumps(payload, ensure_ascii=False)
 
@@ -3609,16 +3873,16 @@ def _convert_file_subprocess(path: Path, target: Path, opts: dict,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        print(
-            f"[error] Conversion timeout for {path.name} "
-            f"({opts['conversion_timeout']} sec)"
-        )
+        print(tr(
+            "[error] Conversion timeout for {name} ({seconds} sec)",
+            name=path.name, seconds=opts["conversion_timeout"],
+        ))
         return "fail"
     except UnicodeDecodeError as exc:
-        print(
-            f"[error] Worker for {path.name} produced non-UTF-8 "
-            f"output: {exc}"
-        )
+        print(tr(
+            "[error] Worker for {name} produced non-UTF-8 output: {exc}",
+            name=path.name, exc=exc,
+        ))
         return "fail"
     if completed.stdout:
         print(completed.stdout, end="")
@@ -3628,8 +3892,10 @@ def _convert_file_subprocess(path: Path, target: Path, opts: dict,
 
 
 def _worker_convert(argv: list[str]) -> int:
+    # Две служебные ошибки ниже идут на языке окружения: язык родителя
+    # приходит в тех самых настройках, которые здесь не разобрались.
     if len(argv) != 5:
-        print("[error] Invalid internal worker invocation")
+        print(tr("[error] Invalid internal worker invocation"))
         return 2
     path = Path(argv[0])
     target = Path(argv[1])
@@ -3638,10 +3904,11 @@ def _worker_convert(argv: list[str]) -> int:
     try:
         worker_opts = json.loads(argv[4])
     except json.JSONDecodeError as exc:
-        print(f"[error] Invalid worker options: {exc}")
+        print(tr("[error] Invalid worker options: {exc}", exc=exc))
         return 2
-    status = _convert_file_to_target(path, target, worker_opts,
-                                     suffix, source_id)
+    with md_i18n.use_lang(worker_opts.get("lang")):
+        status = _convert_file_to_target(path, target, worker_opts,
+                                         suffix, source_id)
     return 0 if status == "ok" else 1
 
 
@@ -3651,26 +3918,26 @@ def convert_file(path: Path, opts: dict) -> str:
     # early-return останется цель предыдущего файла в общем opts.
     opts["last_target"] = None
     if not path.exists():
-        print(f"[error] File not found: {path.resolve()}")
+        print(tr("[error] File not found: {path}", path=path.resolve()))
         return "fail"
     suffix = path.suffix.lower()
     if suffix not in opts["scan"]:
-        print(f"[warning] {path.name} — format not in the filter list, "
-              "trying anyway.")
+        print(tr("[warning] {name} — format not in the filter list, "
+                 "trying anyway.", name=path.name))
 
     target, source_id = _plan_file_target(path, opts, opts["planned"])
     opts["last_target"] = target
     if target.exists() and not opts["force"]:
-        print(f"[skip] {target.name} already exists "
-              "(use -f / --force to overwrite)")
+        print(tr("[skip] {name} already exists "
+                 "(use -f / --force to overwrite)", name=target.name))
         return "skip"
 
     max_bytes = opts.get("max_input_bytes", 0)
     if max_bytes > 0 and _file_too_large(path, max_bytes):
-        print(
-            f"[error] {path.name} exceeds the size limit "
-            f"({opts['max_input_mb']} MB)"
-        )
+        print(tr(
+            "[error] {name} exceeds the size limit ({mb} MB)",
+            name=path.name, mb=opts["max_input_mb"],
+        ))
         return "fail"
 
     if opts.get("sandbox", False):
@@ -3691,14 +3958,14 @@ def convert_url(url: str, opts: dict) -> str:
     target, source_id = _plan_url_target(url, opts, opts["planned"])
     opts["last_target"] = target
     if target.exists() and not opts["force"]:
-        print(f"[skip] {target.name} already exists "
-              "(use -f / --force to overwrite)")
+        print(tr("[skip] {name} already exists "
+                 "(use -f / --force to overwrite)", name=target.name))
         return "skip"
-    print(f"Downloading {url} ...")
+    print(tr("Downloading {url} ...", url=url))
     try:
         result, final_url = _convert_url_data(url, opts)
     except Exception as exc:
-        print(f"[error] Failed to download {url}: {exc}")
+        print(tr("[error] Failed to download {url}: {exc}", url=url, exc=exc))
         return "fail"
     try:
         _emit(target, result, url, opts["frontmatter"],
@@ -3706,7 +3973,8 @@ def convert_url(url: str, opts: dict) -> str:
               source_path=final_url, source_id=source_id,
               safe_markdown=not opts.get("unsafe_raw_markdown", False))
     except OSError as exc:
-        print(f"[error] Failed to write {target.name}: {exc}")
+        print(tr("[error] Failed to write {name}: {exc}",
+                 name=target.name, exc=exc))
         return "fail"
     return "ok"
 
@@ -3727,14 +3995,14 @@ def run(items: list, opts: dict) -> list:
             failed.append(item)
 
     if len(items) > 1:
-        parts = [f"converted {ok} of {len(items)}"]
+        parts = [tr("converted {ok} of {total}", ok=ok, total=len(items))]
         if skipped:
-            parts.append(f"skipped {skipped}")
+            parts.append(tr("skipped {count}", count=skipped))
         if failed:
-            parts.append(f"failed {len(failed)}")
-        print("Total: " + ", ".join(parts) + ".")
+            parts.append(tr("failed {count}", count=len(failed)))
+        print(tr("Total: {parts}.", parts=", ".join(parts)))
         if failed:
-            print("Failed to process:")
+            print(tr("Failed to process:"))
             for item in failed:
                 print(f"  - {item}")
     return failed
@@ -3749,8 +4017,28 @@ class _ArgumentParser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
-def _parse(tokens: list) -> dict:
-    errors: list[str] = []
+def _argparse_reason(message: str) -> str:
+    """Причина ошибки argparse на языке сообщений.
+
+    Свои тексты argparse не переводит (gettext без каталога), поэтому
+    по-русски строка была наполовину английской. Переведены частые
+    случаи; остальное остаётся текстом argparse.
+    """
+    m = re.fullmatch(r"argument (\S+): expected one argument", message)
+    if m:
+        return tr("argument {flag}: expected one argument", flag=m[1])
+    m = re.fullmatch(r"unrecognized arguments: (.*)", message, re.DOTALL)
+    if m:
+        return tr("unrecognized arguments: {args}", args=m[1])
+    m = re.fullmatch(r"argument (\S+): ignored explicit argument (.*)",
+                     message, re.DOTALL)
+    if m:
+        return tr("argument {flag}: ignored explicit argument {value}",
+                  flag=m[1], value=m[2])
+    return message
+
+
+def _make_parser() -> _ArgumentParser:
     parser = _ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("-f", "--force", action="store_true")
     parser.add_argument("-r", "--recursive", action="store_true")
@@ -3774,19 +4062,58 @@ def _parse(tokens: list) -> dict:
                         action="store_true")
     parser.add_argument("--only")
     parser.add_argument("--pdf-tables", dest="pdf_tables", default="auto")
+    # --lang в парсере нет: его вынимает md_i18n.split_lang до argparse.
+    # Иначе «tomd a.html --lang ru b.html» обрывал список файлов
+    # (patterns nargs="*" не продолжается после флага).
     parser.add_argument("-h", "--help", action="store_true")
     parser.add_argument("--version", action="store_true")
     parser.add_argument("patterns", nargs="*")
+    return parser
+
+
+# Флаги со значением: «-o --lang ru» – ошибка «-o без значения», а не
+# папка вывода «ru» (см. md_i18n.split_lang).
+_VALUE_FLAGS = frozenset(
+    flag for action in _make_parser()._actions
+    if action.option_strings and action.nargs is None
+    for flag in action.option_strings
+)
+
+
+def _lang_values(tokens: list) -> list[str]:
+    return md_i18n.split_lang(tokens, _VALUE_FLAGS)[0]
+
+
+def _strict_lang(values: list[str]) -> str | None:
+    """Первый --lang, если КАЖДОЕ значение – ровно en или ru; иначе None.
+
+    Мягкая normalize рассчитана на локали окружения (ru_RU.UTF-8) и
+    приняла бы за язык имя файла ru.pdf, забытое после --lang.
+    """
+    langs = [v.strip().lower() for v in values]
+    if not langs or any(v not in md_i18n.LANGS for v in langs):
+        return None
+    return langs[0]
+
+
+def _parse(tokens: list) -> dict:
+    errors: list[str] = []
+    lang_values, tokens = md_i18n.split_lang(tokens, _VALUE_FLAGS)
+    parser = _make_parser()
     try:
         parsed = parser.parse_args(tokens)
     except ValueError as exc:
-        errors.append(f"[error] Invalid arguments: {exc}")
+        errors.append(tr("[error] Invalid arguments: {exc}",
+                         exc=_argparse_reason(str(exc))))
         parsed = parser.parse_args([])
+    # Проверка каждого --lang – до раннего выхода справки и версии:
+    # «tomd --help --lang de» иначе завершался с кодом 0.
+    lang_ok = not lang_values or _strict_lang(lang_values) is not None
 
-    if parsed.help:
-        print(__doc__)
+    if parsed.help and lang_ok:
+        print(HELP_RU if md_i18n.get_lang() == "ru" else __doc__)
         sys.exit(0)
-    if parsed.version:
+    if parsed.version and lang_ok:
         print(f"md-converters {__version__}")
         sys.exit(0)
 
@@ -3796,40 +4123,41 @@ def _parse(tokens: list) -> dict:
         if val and not val.startswith("-"):
             out_dir = Path(val)
         else:
-            errors.append("[error] -o/--output requires a folder path.")
+            errors.append(tr("[error] -o/--output requires a folder path."))
     if parsed.mirror and out_dir is None:
-        errors.append("[error] --mirror/--preserve-tree requires -o/--output.")
+        errors.append(
+            tr("[error] --mirror/--preserve-tree requires -o/--output."))
 
     only = None
     if parsed.only is not None:
         spec = parsed.only.strip().strip('"').strip("'")
         if not spec or spec.startswith("-"):
-            errors.append("[error] --only requires extensions, "
-                          "e.g.: --only pdf,docx.")
+            errors.append(tr("[error] --only requires extensions, "
+                             "e.g.: --only pdf,docx."))
         else:
             try:
                 only = _suffix_set(spec) or None
             except ValueError as exc:
-                errors.append(f"[error] Invalid --only: {exc}")
+                errors.append(tr("[error] Invalid --only: {exc}", exc=exc))
             if only is None and not errors:
-                errors.append("[error] --only requires extensions, "
-                              "e.g.: --only pdf,docx.")
+                errors.append(tr("[error] --only requires extensions, "
+                                 "e.g.: --only pdf,docx."))
     try:
         url_timeout = _positive_float(parsed.url_timeout, "--url-timeout")
     except ValueError as exc:
-        errors.append(f"[error] {exc}")
+        errors.append(tr("[error] {exc}", exc=exc))
         url_timeout = _DEFAULT_URL_TIMEOUT
 
     try:
         max_url_mb = _positive_mb(parsed.max_url_mb, "--max-url-mb")
     except ValueError as exc:
-        errors.append(f"[error] {exc}")
+        errors.append(tr("[error] {exc}", exc=exc))
         max_url_mb = _DEFAULT_MAX_URL_MB
 
     try:
         max_input_mb = _positive_mb(parsed.max_input_mb, "--max-input-mb")
     except ValueError as exc:
-        errors.append(f"[error] {exc}")
+        errors.append(tr("[error] {exc}", exc=exc))
         max_input_mb = _DEFAULT_MAX_INPUT_MB
 
     try:
@@ -3838,14 +4166,19 @@ def _parse(tokens: list) -> dict:
             "--conversion-timeout",
         )
     except ValueError as exc:
-        errors.append(f"[error] {exc}")
+        errors.append(tr("[error] {exc}", exc=exc))
         conversion_timeout = _DEFAULT_CONVERSION_TIMEOUT
 
     pdf_tables = (parsed.pdf_tables or "auto").strip().strip('"').strip("'")
     pdf_tables = pdf_tables.lower()
     if pdf_tables not in ("auto", "off"):
-        errors.append("[error] --pdf-tables requires auto or off.")
+        errors.append(tr("[error] --pdf-tables requires auto or off."))
         pdf_tables = "auto"
+
+    # Язык сообщений выбран до разбора (мягкий peek_lang в _main и
+    # interactive). Здесь строгая проверка каждого флага – en или ru.
+    if not lang_ok:
+        errors.append(tr("[error] --lang requires en or ru."))
 
     return {
         "patterns": parsed.patterns, "force": parsed.force,
@@ -3911,14 +4244,14 @@ def _items_from(patterns: list, recursive: bool, scan: set,
 
 
 def interactive(default_only: list | None) -> None:
-    print("=== Universal converter -> Markdown ===")
-    print("Enter a file, folder, glob, or URL and press Enter.")
-    print("Formats: PDF, HTML, Word, Excel, PowerPoint, CSV, etc.")
-    print("Examples:  *   |   C:\\reports -r   |   https://site/page")
-    print("Empty line or Ctrl+C to exit.")
+    print(tr("=== Universal converter -> Markdown ==="))
+    print(tr("Enter a file, folder, glob, or URL and press Enter."))
+    print(tr("Formats: PDF, HTML, Word, Excel, PowerPoint, CSV, etc."))
+    print(tr("Examples:  *   |   C:\\reports -r   |   https://site/page"))
+    print(tr("Empty line or Ctrl+C to exit."))
     while True:
         try:
-            line = input("\nFile> ")
+            line = input(tr("\nFile> "))
         except (EOFError, KeyboardInterrupt):
             print()
             break
@@ -3931,10 +4264,20 @@ def interactive(default_only: list | None) -> None:
             tokens = shlex.split(line, posix=False)
         except ValueError:
             tokens = line.split()
-        parsed = _parse(tokens)
-        if parsed["errors"]:
+        # --lang в строке переключает язык до конца сеанса: это выбор
+        # интерфейса, а не настройка одного прогона, как -r или -f.
+        # Пределы — у вызова _main (use_lang), наружу язык не уходит.
+        # Только верное значение: «--lang ru.pdf» – ошибка, и язык
+        # сеанса остаётся прежним; её текст – мягко, как в _main.
+        lang = _strict_lang(_lang_values(tokens))
+        if lang:
+            md_i18n.set_lang(lang)
+        with md_i18n.use_lang(md_i18n.peek_lang(tokens)
+                              or md_i18n.get_lang()):
+            parsed = _parse(tokens)
             for msg in parsed["errors"]:
                 print(msg)
+        if parsed["errors"]:
             continue
         opts = _build_opts(parsed, default_only)
         items = _items_from(parsed["patterns"], parsed["recursive"],
@@ -3956,10 +4299,11 @@ def interactive(default_only: list | None) -> None:
                 if t.exists():
                     existing.append(it)
             if existing:
-                answer = input(
-                    f"{len(existing)} file(s) already have a .md. "
-                    "Overwrite? (y = yes / Enter = skip): "
-                )
+                answer = input(tr(
+                    "{count} file(s) already have a .md. "
+                    "Overwrite? (y = yes / Enter = skip): ",
+                    count=len(existing),
+                ))
                 force = answer.strip().lower() in ("y", "yes", "д", "да")
         opts["force"] = force
         run(items, opts)
@@ -3968,19 +4312,23 @@ def interactive(default_only: list | None) -> None:
 def _main(argv: list, default_only: list | None = None) -> int:
     if argv and argv[0] == "--_worker-convert":
         return _worker_convert(argv[1:])
-    parsed = _parse(argv)
-    if parsed["errors"]:
-        for msg in parsed["errors"]:
-            print(msg)
-        return 2
-    if parsed["patterns"]:
-        opts = _build_opts(parsed, default_only)
-        items = _items_from(parsed["patterns"], parsed["recursive"],
-                            opts["scan"], opts)
-        failed = run(items, opts)
-        return 1 if (failed or not items) else 0
-    interactive(default_only)
-    return 0
+    # Язык — до разбора, чтобы и ошибки разбора шли на выбранном. На
+    # время вызова, а не насовсем: _main зовут и тесты в одном процессе.
+    # Без --lang остаётся текущий язык (MD_CONVERTERS_LANG или en).
+    with md_i18n.use_lang(md_i18n.peek_lang(argv) or md_i18n.get_lang()):
+        parsed = _parse(argv)
+        if parsed["errors"]:
+            for msg in parsed["errors"]:
+                print(msg)
+            return 2
+        if parsed["patterns"]:
+            opts = _build_opts(parsed, default_only)
+            items = _items_from(parsed["patterns"], parsed["recursive"],
+                                opts["scan"], opts)
+            failed = run(items, opts)
+            return 1 if (failed or not items) else 0
+        interactive(default_only)
+        return 0
 
 
 # Точки входа для pip (console_scripts) и прямого запуска.

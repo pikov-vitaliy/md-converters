@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -25,7 +26,7 @@ import zipfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import AsyncGenerator
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 import uvicorn
 from fastapi import (
@@ -57,6 +58,90 @@ except ImportError:  # pragma: no cover — python-multipart 0.0.12
     from multipart.multipart import MultipartParser, parse_options_header
 
 import convert_to_md as core
+import md_i18n
+
+# Сообщения окна по-русски (md_i18n): ключ — английский текст дословно,
+# значение — русский. Протокол (статусы ok/skip/fail, имена событий и
+# полей SSE) не переводится; тексты ядра в log и в ошибках флагов
+# переводит само ядро.
+_RU = {
+    "UNC paths are not allowed for the output folder":
+        "UNC-пути не разрешены для папки вывода",
+    "Invalid output path: {exc}": "Некорректный путь вывода: {exc}",
+    "Output folder cannot be inside {forbidden}":
+        "Папка вывода не может быть внутри {forbidden}",
+    "No free port in {first}–{last}":
+        "Нет свободного порта в диапазоне {first}–{last}",
+    "File exceeds {mb} MB. Upload aborted.":
+        "Файл больше {mb} МБ — загрузка прервана",
+    "forbidden": "доступ запрещён",
+    "File too large: {name} ({mb} MB max)":
+        "Файл слишком большой: {name} (максимум {mb} МБ)",
+    "<h1>gui_static/index.html not found</h1>":
+        "<h1>Не найден файл gui_static/index.html</h1>",
+    "uncompressed size exceeds {mb} MB":
+        "архив слишком большой в распакованном виде (> {mb} МБ)",
+    "uncompressed size is too large ({mb} MB)":
+        "архив слишком большой в распакованном виде ({mb} МБ)",
+    "unsupported archive format": "неподдерживаемый формат архива",
+    "Could not extract the archive: {exc}":
+        "Не удалось распаковать архив: {exc}",
+    "path leads outside the output folder (junction or symlink)":
+        "путь уводит за пределы папки вывода (junction или симлинк)",
+    (
+        "{name} already exists in the output folder and was not "
+        'overwritten. Turn on "Overwrite existing" or use the download '
+        "button."
+    ): (
+        "{name} уже есть в папке вывода — не перезаписан. Включите "
+        "«Перезаписать существующие» или скачайте файл кнопкой."
+    ),
+    (
+        "{path} was not saved to the output folder: {error}. "
+        "Download it with the ⬇ button."
+    ): (
+        "{path} не сохранён в папку вывода: {error}. "
+        "Скачайте файл кнопкой ⬇."
+    ),
+    (
+        "Archive too large: only some files were added to the combined "
+        '.zip. Download the rest one by one or fill in "Output folder".'
+    ): (
+        "Архив слишком большой — в общий .zip вошла только часть. "
+        "Остальные файлы доступны по одному или задайте «Папку вывода»."
+    ),
+    "Select a folder to convert to Markdown":
+        "Папка для конвертации в Markdown",
+    "Select files to convert to Markdown":
+        "Файлы для конвертации в Markdown",
+    "Can't open the file dialog: tkinter is not available":
+        "tkinter недоступен — выбор с диска невозможен",
+    "No matching files found": "Подходящих файлов не найдено",
+    (
+        "Archives inside a folder are not extracted. Drag and drop "
+        "this archive separately."
+    ): (
+        "архив внутри папки не разворачивается — подайте его "
+        "отдельно, перетаскиванием"
+    ),
+    " and {n} more": " и ещё {n}",
+    (
+        "Folder too large: {count} file(s) did NOT fit into the .zip "
+        "and cannot be downloaded. Convert them separately (drag and "
+        "drop, or use tomd). Not included: {shown}"
+    ): (
+        "Папка слишком большая: {count} файл(ов) НЕ вошли в .zip и "
+        "недоступны для скачивания — конвертируйте их отдельно "
+        "(перетаскиванием или через tomd). Не вошли: {shown}"
+    ),
+    "not found": "не найдено",
+    "File not found": "Файл не найден",
+    "MD Converter GUI: http://127.0.0.1:{port}/":
+        "Окно MD Converter: http://127.0.0.1:{port}/",
+    "[error] --lang requires en or ru.":
+        "[ошибка] Флагу --lang нужно значение en или ru.",
+}
+tr = md_i18n.translator(_RU)
 
 _STATIC = Path(__file__).parent / "gui_static"
 _PORT_DEFAULT = 8765
@@ -79,18 +164,23 @@ def _validate_out_dir(raw: str | None) -> Path | None:
         return None
     p = Path(raw.strip())
     if str(p).startswith("\\\\"):
-        raise ValueError("UNC-пути не разрешены для папки вывода")
+        raise ValueError(
+            tr("UNC paths are not allowed for the output folder")
+        )
     try:
         resolved = p.resolve()
     except OSError as exc:
-        raise ValueError(f"Некорректный путь вывода: {exc}") from exc
+        raise ValueError(
+            tr("Invalid output path: {exc}", exc=exc)
+        ) from exc
     # S1: raise ДОЛЖЕН быть вне try — иначе except его же глушит и
     # запретные папки (C:\Windows и т.п.) молча проходят.
     for forbidden in _FORBIDDEN_OUT_DIRS:
         if resolved == forbidden or forbidden in resolved.parents:
-            raise ValueError(
-                f"Папка вывода не может быть внутри {forbidden}"
-            )
+            raise ValueError(tr(
+                "Output folder cannot be inside {forbidden}",
+                forbidden=forbidden,
+            ))
     return p
 
 _port: int = _PORT_DEFAULT
@@ -239,9 +329,9 @@ def _find_free_port() -> int:
                 return port
             except OSError:
                 continue
-    msg = (
-        f"No free port in {_PORT_DEFAULT}–"
-        f"{_PORT_DEFAULT + _PORT_TRIES - 1}"
+    msg = tr(
+        "No free port in {first}–{last}",
+        first=_PORT_DEFAULT, last=_PORT_DEFAULT + _PORT_TRIES - 1,
     )
     raise RuntimeError(msg)
 
@@ -351,9 +441,9 @@ class _UploadLimit:
             nonlocal size
             size += end - start
             if size > _MAX_UPLOAD_BYTES:
-                raise _UploadTooLarge(413, (
-                    f"Файл больше {_MAX_UPLOAD_BYTES // 1048576} МБ — "
-                    "загрузка прервана"
+                raise _UploadTooLarge(413, tr(
+                    "File exceeds {mb} MB. Upload aborted.",
+                    mb=_MAX_UPLOAD_BYTES // 1048576,
                 ))
 
         try:
@@ -405,7 +495,7 @@ async def _check_origin(request: Request, call_next):
     host = _host_label(request.headers.get("host", ""))
     if host not in _ALLOWED_HOSTS:
         return JSONResponse(
-            {"error": "forbidden"}, status_code=403
+            {"error": tr("forbidden")}, status_code=403
         )
     origin = request.headers.get("origin", "")
     if origin:
@@ -414,9 +504,64 @@ async def _check_origin(request: Request, call_next):
         )
         if origin_host not in _ALLOWED_HOSTS:
             return JSONResponse(
-                {"error": "forbidden"}, status_code=403
+                {"error": tr("forbidden")}, status_code=403
             )
     return await call_next(request)
+
+
+# --- Язык запроса: X-Lang, затем ?lang=, затем язык окна ---
+
+# Язык окна по умолчанию: флаг --lang у tomd-gui (ставит main()), без
+# него — MD_CONVERTERS_LANG, иначе английский.
+_default_lang: str | None = None
+
+
+def _server_lang() -> str:
+    return _default_lang or md_i18n.env_lang()
+
+
+def _request_lang(scope) -> str:
+    """Язык запроса: заголовок X-Lang (его шлёт каждый fetch страницы),
+    затем параметр lang (ссылки, открытые без fetch), затем язык окна.
+
+    Чужое значение («de», «<script>») — как отсутствующее: дальше идут
+    только en и ru. Язык окна подставляем сами: set_lang заменил бы
+    чужое значение на MD_CONVERTERS_LANG мимо флага --lang.
+    """
+    header = next(
+        (v for k, v in scope["headers"] if k == b"x-lang"), b""
+    )
+    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    return (
+        md_i18n.normalize(header.decode("latin-1"))
+        or md_i18n.normalize((query.get("lang") or [None])[0])
+        or _server_lang()
+    )
+
+
+class _LangMiddleware:
+    """Весь запрос — на его языке, включая потоковый ответ SSE.
+
+    Язык живёт в contextvars (md_i18n): задачи и потоки, которые
+    порождает запрос (call_next в BaseHTTPMiddleware, StreamingResponse,
+    run_in_threadpool, asyncio.to_thread), получают копию контекста.
+    Чистый ASGI, без BaseHTTPMiddleware: тот выносит обработку в
+    отдельную задачу и заворачивает исключения в ExceptionGroup.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        with md_i18n.use_lang(_request_lang(scope)):
+            await self.app(scope, receive, send)
+
+
+# ПОСЛЕДНИМ — значит, снаружи всех: и 403 из _check_origin, и 413 из
+# _UploadLimit уже на языке запроса.
+app.add_middleware(_LangMiddleware)
 
 
 # --- SSE helper ---
@@ -458,9 +603,10 @@ async def _save_upload_streaming(
             if total > _MAX_UPLOAD_BYTES:
                 f.close()
                 dest.unlink(missing_ok=True)
-                msg = (
-                    f"File too large: {upload.filename} "
-                    f"({_MAX_UPLOAD_BYTES // 1048576} MB max)"
+                msg = tr(
+                    "File too large: {name} ({mb} MB max)",
+                    name=upload.filename,
+                    mb=_MAX_UPLOAD_BYTES // 1048576,
                 )
                 raise ValueError(msg)
             f.write(chunk)
@@ -548,16 +694,36 @@ def _bad_request(exc: Exception) -> JSONResponse:
 
 # --- Routes ---
 
+_HTML_TAG = re.compile(r"<html\b[^>]*>", re.IGNORECASE)
+
+
+def _with_default_lang(page: str) -> str:
+    """data-default-lang="en" на корневом <html> → язык окна.
+
+    По нему страница выбирает язык, пока пользователь не выбрал свой.
+    Значение — только en или ru из _server_lang(), не из запроса.
+    Атрибута нет — страница уходит как есть.
+    """
+    m = _HTML_TAG.search(page)
+    if m is None:
+        return page
+    tag = m.group(0).replace(
+        'data-default-lang="en"',
+        f'data-default-lang="{_server_lang()}"', 1,
+    )
+    return page[:m.start()] + tag + page[m.end():]
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index():
     """Главная страница."""
     index_path = _STATIC / "index.html"
     if not index_path.exists():
         return HTMLResponse(
-            "<h1>gui_static/index.html not found</h1>", 500
+            tr("<h1>gui_static/index.html not found</h1>"), 500
         )
     return HTMLResponse(
-        index_path.read_text(encoding="utf-8"),
+        _with_default_lang(index_path.read_text(encoding="utf-8")),
         headers={
             "Cache-Control": (
                 "no-cache, no-store, must-revalidate"
@@ -682,10 +848,10 @@ def _extract_archive(src: Path, inner: Path) -> None:
                     break
                 written += len(chunk)
                 if written > _MAX_UNCOMPRESSED:
-                    raise ValueError(
-                        "архив слишком большой в распакованном "
-                        f"виде (> {_MAX_UNCOMPRESSED // 1048576} МБ)"
-                    )
+                    raise ValueError(tr(
+                        "uncompressed size exceeds {mb} MB",
+                        mb=_MAX_UNCOMPRESSED // 1048576,
+                    ))
                 df.write(chunk)
 
     if kind == "zip":
@@ -721,10 +887,10 @@ def _extract_archive(src: Path, inner: Path) -> None:
                 f.filename for f in zf.list() if not f.is_directory
             ))
         if total and total > _MAX_UNCOMPRESSED:
-            raise ValueError(
-                "архив слишком большой в распакованном виде "
-                f"({total // (1024 * 1024)} МБ)"
-            )
+            raise ValueError(tr(
+                "uncompressed size is too large ({mb} MB)",
+                mb=total // (1024 * 1024),
+            ))
         # Здесь регистр губит файл ещё в extractall: Report.csv и
         # report.csv ложатся в temp одним файлом. Раскладываем имена по
         # «слоям» (в слое они различны и без учёта регистра), каждый
@@ -751,7 +917,7 @@ def _extract_archive(src: Path, inner: Path) -> None:
         finally:
             shutil.rmtree(raw, ignore_errors=True)
     else:
-        raise ValueError("неподдерживаемый формат архива")
+        raise ValueError(tr("unsupported archive format"))
 
 
 # A-6.3: общий .zip собирается в ОЗУ — ограничиваем, чтобы гигантский
@@ -784,15 +950,25 @@ async def _convert_archive(src: Path, opts: dict, label: str):
         except Exception as exc:
             yield _sse("error", {
                 "file": label,
-                "error": f"Не удалось распаковать архив: {exc}",
+                "error": tr(
+                    "Could not extract the archive: {exc}", exc=exc
+                ),
             })
             yield _sse("zip", {"zip_id": "", "count": 0})
             return
         scan = opts.get("scan") or core.SUPPORTED_SUFFIXES
+        # quiet: поиск идёт вне _CONVERT_LOCK, и печать ядра «не
+        # найдено» уходила в перехваченный stdout ЧУЖОЙ конвертации –
+        # в её журнал. Сообщаем сами, событием этого запроса.
         files = await asyncio.to_thread(
-            core.collect, str(inner), True, scan
+            core.collect, str(inner), True, scan, quiet=True,
         )
         files = [f for f in files if not _is_archive(f)]
+        if not files:
+            yield _sse("error", {
+                "file": label,
+                "error": tr("No matching files found"),
+            })
         for member in files:
             yield _sse("start", {"file": member.name})
             try:
@@ -824,9 +1000,9 @@ async def _convert_archive(src: Path, opts: dict, label: str):
                         # папки вывода может быть junction/симлинком
                         # наружу — запись ушла бы по нему. Проверка ДО
                         # mkdir: иначе снаружи появилась бы новая папка.
-                        error = (
-                            "путь уводит за пределы папки вывода "
-                            "(junction или симлинк)"
+                        error = tr(
+                            "path leads outside the output folder "
+                            "(junction or symlink)"
                         )
                     else:
                         try:
@@ -858,16 +1034,20 @@ async def _convert_archive(src: Path, opts: dict, label: str):
                             # Сам файл остаётся доступен кнопкой
                             # скачивания
                             status = "skip"
-                            note = (
-                                f"{dest.name} уже есть в папке "
-                                "вывода — не перезаписан. Включите "
-                                "«Перезаписать существующие» или "
-                                "скачайте файл кнопкой."
+                            note = tr(
+                                "{name} already exists in the output "
+                                "folder and was not overwritten. Turn "
+                                'on "Overwrite existing" or use the '
+                                "download button.",
+                                name=dest.name,
                             )
-                            log += (
-                                f"[skip] {dest.name} already exists "
-                                "(use -f / --force to overwrite)\n"
-                            )
+                            # Строка ядра (convert_file) из его каталога:
+                            # текст и перевод живут в одном месте.
+                            log += core.tr(
+                                "[skip] {name} already exists "
+                                "(use -f / --force to overwrite)",
+                                name=dest.name,
+                            ) + "\n"
                         except OSError as exc:
                             error = str(exc)
                     if error:
@@ -875,9 +1055,11 @@ async def _convert_archive(src: Path, opts: dict, label: str):
                         # с пустым output: иначе файл выглядел бы
                         # сохранённым. Скачать его по-прежнему можно.
                         status = "fail"
-                        error = (
-                            f"{rel.as_posix()} не сохранён в папку "
-                            f"вывода: {error}. Скачайте файл кнопкой ⬇."
+                        error = tr(
+                            "{path} was not saved to the output "
+                            "folder: {error}. Download it with the ⬇ "
+                            "button.",
+                            path=rel.as_posix(), error=error,
                         )
                 elif (len(collected) < _MAX_ARCHIVE_FILES
                       and total_bytes + _utf8_len(full)
@@ -911,10 +1093,10 @@ async def _convert_archive(src: Path, opts: dict, label: str):
         if truncated:
             yield _sse("error", {
                 "file": label,
-                "error": (
-                    "Архив слишком большой — в общий .zip вошла "
-                    "только часть. Остальные файлы доступны по одному "
-                    "или задайте «Папку вывода»."
+                "error": tr(
+                    "Archive too large: only some files were added to "
+                    "the combined .zip. Download the rest one by one or "
+                    'fill in "Output folder".'
                 ),
             })
         yield _sse("zip", {
@@ -930,11 +1112,13 @@ async def _convert_archive(src: Path, opts: dict, label: str):
 # Запускается отдельным процессом: tkinter + uvicorn в одном loop
 # конфликтуют, а подпроцесс изолирует диалог. Путь возвращается
 # через файл в UTF-8 (среда кириллическая — не через stdout).
+# Заголовок диалога приходит третьим аргументом уже переведённым:
+# язык знает запрос, а не подпроцесс.
 _PICKER_CODE = '''\
 import sys, json
 import tkinter as tk
 from tkinter import filedialog
-kind, outfile = sys.argv[1], sys.argv[2]
+kind, outfile, title = sys.argv[1], sys.argv[2], sys.argv[3]
 root = tk.Tk()
 root.withdraw()
 try:
@@ -943,12 +1127,10 @@ except tk.TclError:
     pass
 root.update()
 if kind == "folder":
-    p = filedialog.askdirectory(
-        title="Папка для конвертации в Markdown")
+    p = filedialog.askdirectory(title=title)
     res = [p] if p else []
 else:
-    res = list(filedialog.askopenfilenames(
-        title="Файлы для конвертации в Markdown"))
+    res = list(filedialog.askopenfilenames(title=title))
 root.destroy()
 with open(outfile, "w", encoding="utf-8") as f:
     json.dump(res, f)
@@ -967,6 +1149,12 @@ def _native_pick(kind: str) -> list[str]:
     поэтому endpoint не даёт сторонней странице подсунуть путь
     (важно вместе с S1/CSRF). Пусто = отмена/ошибка.
     """
+    # Вызов идёт через asyncio.to_thread: поток получил копию контекста
+    # запроса, так что tr() здесь — на языке запроса.
+    if kind == "folder":
+        title = tr("Select a folder to convert to Markdown")
+    else:
+        title = tr("Select files to convert to Markdown")
     fd, outfile = tempfile.mkstemp(suffix=".json", prefix="md_pick_")
     os.close(fd)
     sd, script = tempfile.mkstemp(suffix=".py", prefix="md_pick_")
@@ -974,7 +1162,7 @@ def _native_pick(kind: str) -> list[str]:
     try:
         Path(script).write_text(_PICKER_CODE, encoding="utf-8")
         subprocess.run(
-            [sys.executable, script, kind, outfile],
+            [sys.executable, script, kind, outfile, title],
             timeout=300, capture_output=True,
         )
         data = Path(outfile).read_text(encoding="utf-8")
@@ -1183,8 +1371,8 @@ async def convert_picked(
         if not _has_tkinter():
             yield _sse("error", {
                 "file": "—",
-                "error": (
-                    "tkinter недоступен — выбор с диска невозможен"
+                "error": tr(
+                    "Can't open the file dialog: tkinter is not available"
                 ),
             })
             yield _sse("complete", {})
@@ -1195,15 +1383,18 @@ async def convert_picked(
             yield _sse("complete", {})
             return
         if want == "folder":
+            # quiet: как в _convert_archive – «не найдено» сообщает
+            # событие error ниже, а не печать в чужой журнал.
             files = await asyncio.to_thread(
-                core.collect, picked[0], True, opts["scan"]
+                core.collect, picked[0], True, opts["scan"],
+                quiet=True,
             )
         else:
             files = [Path(p) for p in picked]
         if not files:
             yield _sse("error", {
                 "file": picked[0],
-                "error": "Подходящих файлов не найдено",
+                "error": tr("No matching files found"),
             })
             yield _sse("complete", {})
             return
@@ -1304,9 +1495,9 @@ async def convert_zip(
                     # молча. Теперь пропуск виден пользователю.
                     yield _sse("error", {
                         "file": rel,
-                        "error": (
-                            "архив внутри папки не разворачивается — "
-                            "подайте его отдельно, перетаскиванием"
+                        "error": tr(
+                            "Archives inside a folder are not extracted. "
+                            "Drag and drop this archive separately."
                         ),
                     })
                     continue
@@ -1370,15 +1561,15 @@ async def convert_zip(
             if dropped:
                 shown = ", ".join(dropped[:5])
                 if len(dropped) > 5:
-                    shown += f" и ещё {len(dropped) - 5}"
+                    shown += tr(" and {n} more", n=len(dropped) - 5)
                 yield _sse("error", {
                     "file": "—",
-                    "error": (
-                        f"Папка слишком большая: {len(dropped)} "
-                        f"файл(ов) НЕ вошли в .zip и недоступны для "
-                        f"скачивания — конвертируйте их отдельно "
-                        f"(перетаскиванием или через tomd). "
-                        f"Не вошли: {shown}"
+                    "error": tr(
+                        "Folder too large: {count} file(s) did NOT fit "
+                        "into the .zip and cannot be downloaded. Convert "
+                        "them separately (drag and drop, or use tomd). "
+                        "Not included: {shown}",
+                        count=len(dropped), shown=shown,
                     ),
                 })
             yield _sse("zip", {
@@ -1401,7 +1592,7 @@ async def download_zip(zip_id: str):
     entry = _ZIP_STORE.get(zip_id)
     if not entry:
         return JSONResponse(
-            {"error": "not found"}, status_code=404
+            {"error": tr("not found")}, status_code=404
         )
     filename, data, _ts = entry
     encoded = quote(filename, safe="")
@@ -1432,7 +1623,7 @@ async def download_file(dl_id: str):
     entry = _downloads.get(dl_id)
     if not entry:
         return JSONResponse(
-            {"error": "File not found"}, status_code=404
+            {"error": tr("File not found")}, status_code=404
         )
     filename, content, _ts = entry
     encoded = quote(filename, safe="")
@@ -1473,25 +1664,69 @@ async def _auto_shutdown_check():
 
 # --- Entrypoint ---
 
-def main():
-    """Точка входа tomd-gui: старт сервера."""
-    global _port, _uvicorn_server, _SERVE_MODE
-    _SERVE_MODE = True  # только тут включаем браузер + авто-выключение
-    _port = _find_free_port()
-    if sys.stdout.encoding and \
-       sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
-        sys.stdout.reconfigure(encoding="utf-8")
-    print(f"MD Converter GUI: http://127.0.0.1:{_port}/")
-    config = uvicorn.Config(
-        app,
-        host="127.0.0.1",
-        port=_port,
-        log_level="warning",
-        server_header=False,
-    )
-    _uvicorn_server = uvicorn.Server(config)
-    _uvicorn_server.run()
+def _lang_arg(argv: list[str]) -> str | None:
+    """Значение --lang (--lang ru, --lang=ru); None — флага нет.
+
+    Принимается только en или ru: мягкая md_i18n.normalize рассчитана
+    на локали окружения и приняла бы за язык имя файла ru.pdf.
+    Действует первый флаг, но проверяется каждый, как у tomd и
+    обёртки npm. Неверное значение — ValueError(значение, язык первого
+    верного флага или None). Прочие аргументы окно, как и раньше, не
+    разбирает. После «--» не ищем, как md_i18n.peek_lang.
+    """
+    lang = None
+    for i, tok in enumerate(argv):
+        if tok == "--":
+            break
+        if tok == "--lang":
+            value = argv[i + 1] if i + 1 < len(argv) else ""
+        elif tok.startswith("--lang="):
+            value = tok.split("=", 1)[1]
+        else:
+            continue
+        flag = value.strip().lower()
+        if flag not in md_i18n.LANGS:
+            raise ValueError(value, lang)
+        lang = lang or flag
+    return lang
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Точка входа tomd-gui: старт сервера.
+
+    --lang en|ru — язык окна по умолчанию; без флага —
+    MD_CONVERTERS_LANG, иначе английский.
+    """
+    global _port, _uvicorn_server, _SERVE_MODE, _default_lang
+    # Флаг проверяем до побочных эффектов: с неверным значением окно
+    # не стартует и порт не занимает.
+    try:
+        lang = _lang_arg(sys.argv[1:] if argv is None else argv)
+    except ValueError as exc:
+        # Ошибка — на языке первого верного флага, как у tomd и
+        # обёртки npm; без него — на языке окружения.
+        with md_i18n.use_lang(exc.args[1]):
+            print(tr("[error] --lang requires en or ru."))
+        return 2
+    _default_lang = lang
+    with md_i18n.use_lang(_server_lang()):
+        _SERVE_MODE = True  # только тут включаем браузер + авто-выключение
+        _port = _find_free_port()
+        if sys.stdout.encoding and \
+           sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
+            sys.stdout.reconfigure(encoding="utf-8")
+        print(tr("MD Converter GUI: http://127.0.0.1:{port}/", port=_port))
+        config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=_port,
+            log_level="warning",
+            server_header=False,
+        )
+        _uvicorn_server = uvicorn.Server(config)
+        _uvicorn_server.run()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
