@@ -113,6 +113,62 @@ def test_first_lang_flag_wins(pkg, tmp_path):
     assert "В пакете нет колеса Python" in done.stderr, done.stderr
 
 
+_CLI_VALUE_FLAGS = re.compile(
+    r"const TOMD_VALUE_FLAGS = new Set\(\[(.*?)\]\);", re.S)
+
+
+def test_value_flags_match_tomd():
+    """Флаги со значением в cli.js – те же, что у tomd: новый флаг
+    иначе тихо развёл бы обёртку и ядро."""
+    import convert_to_md
+
+    src = (ROOT / "npm" / "cli.js").read_text(encoding="utf-8")
+    m = _CLI_VALUE_FLAGS.search(src)
+    assert m, "в cli.js нет TOMD_VALUE_FLAGS"
+    flags = set(re.findall(r"'([^']+)'", m.group(1)))
+    assert flags == set(convert_to_md._VALUE_FLAGS)
+
+
+@pytest.mark.parametrize("flag", [
+    "-o", "--output", "--only", "--pdf-tables", "--max-input-mb",
+    "--max-url-mb", "--url-timeout", "--conversion-timeout",
+])
+@pytest.mark.parametrize("lang_args", [["--lang", "ru"], ["--lang=ru"]])
+def test_lang_after_value_flag_stays_for_tomd(pkg, tmp_path, flag,
+                                              lang_args):
+    """«-o --lang ru x.md»: --lang остаётся tomd, как у split_lang с
+    _VALUE_FLAGS (tomd скажет, что -o нужна папка). Обёртка его не
+    снимает: иначе tomd получал «-o x.md» и принимал x.md за папку
+    вывода."""
+    done = _run(pkg, tmp_path, flag, *lang_args, "x.md")
+    assert done.returncode == 1, done.stderr
+    assert "No Python wheel found in the package" in done.stderr, \
+        done.stderr
+
+
+@pytest.mark.parametrize("args", [
+    ["-o", "--lang", "de", "x.md"], ["--only", "--lang"],
+    ["--pdf-tables", "--lang=xx"],
+])
+def test_lang_after_value_flag_is_not_checked(pkg, tmp_path, args):
+    """Такой --lang обёртка не проверяет: это значение чужого флага,
+    ошибку разбора выдаст tomd."""
+    done = _run(pkg, tmp_path, *args)
+    assert done.returncode == 1, done.stderr
+    assert "No Python wheel found in the package" in done.stderr, \
+        done.stderr
+
+
+def test_lang_after_flag_value_is_taken(pkg, tmp_path):
+    """После «-o out» --lang снова флаг обёртки."""
+    done = _run(pkg, tmp_path, "-o", "out", "--lang", "ru", "x.md")
+    assert done.returncode == 1, done.stderr
+    assert "В пакете нет колеса Python" in done.stderr, done.stderr
+    done = _run(pkg, tmp_path, "-o", "--lang", "ru", "--lang", "ru",
+                "x.md")
+    assert "В пакете нет колеса Python" in done.stderr, done.stderr
+
+
 def test_lang_flag_is_not_a_command(pkg, tmp_path):
     """--lang в любом месте не мешает --where и --version."""
     done = _run(pkg, tmp_path, "--lang", "ru", "--where")

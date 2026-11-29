@@ -94,14 +94,28 @@ function flagLang(v) {
   return s === 'en' || s === 'ru' ? s : null;
 }
 
+// Флаги tomd со значением – convert_to_md._VALUE_FLAGS (сверяет
+// tests/test_npm_cli.py).
+const TOMD_VALUE_FLAGS = new Set([
+  '-o', '--output', '--only', '--pdf-tables', '--max-input-mb',
+  '--max-url-mb', '--url-timeout', '--conversion-timeout',
+]);
+
 // Снимает --lang X и --lang=X с аргументов (до «--») и возвращает язык
 // первого флага, без флага – null. Иначе «md-converters --lang ru» без
 // файлов ушёл бы в tomd, а не в окно. Первый флаг включается сразу:
 // ошибка в следующем уже на его языке, как у tomd (peek_lang).
+// --lang сразу после флага со значением (-o, --only…) не трогаем, как
+// md_i18n.split_lang с _VALUE_FLAGS: иначе «-o --lang ru x.md» снимал
+// флаг, и tomd принимал x.md за папку вывода.
 function takeLang(args) {
   let lang = null;
   for (let i = 0; i < args.length && args[i] !== '--';) {
     let v;
+    if (i > 0 && TOMD_VALUE_FLAGS.has(args[i - 1])) {
+      i++;
+      continue;
+    }
     if (args[i] === '--lang') {
       v = args[i + 1];
       args.splice(i, 2);
