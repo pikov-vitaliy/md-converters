@@ -326,6 +326,8 @@ _RU = {
         "флагу {flag} нужно значение",
     "unrecognized arguments: {args}":
         "не распознано: {args}",
+    "argument {flag}: ignored explicit argument {value}":
+        "флаг {flag} не принимает значение {value}",
     # Интерактивный режим
     "=== Universal converter -> Markdown ===":
         "=== Универсальный конвертер -> Markdown ===",
@@ -4028,6 +4030,11 @@ def _argparse_reason(message: str) -> str:
     m = re.fullmatch(r"unrecognized arguments: (.*)", message, re.DOTALL)
     if m:
         return tr("unrecognized arguments: {args}", args=m[1])
+    m = re.fullmatch(r"argument (\S+): ignored explicit argument (.*)",
+                     message, re.DOTALL)
+    if m:
+        return tr("argument {flag}: ignored explicit argument {value}",
+                  flag=m[1], value=m[2])
     return message
 
 

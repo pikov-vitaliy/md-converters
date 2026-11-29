@@ -126,10 +126,12 @@ function Select-Lang([string]$En, [string]$Ru) {
 # параметр $Lang – одна переменная.
 $uiLang = ConvertTo-MdLang $env:MD_CONVERTERS_LANG
 if (-not $uiLang) { $uiLang = 'en' }
-if ($Lang) {
+if ($PSBoundParameters.ContainsKey('Lang')) {
     # Явный -Lang – целиком en или ru (регистр не важен), как --lang у
     # tomd. Разбор локалей вида ru_RU.UTF-8 – только для переменной
-    # окружения: иначе «-Lang ru.pdf» тихо включал русский.
+    # окружения: иначе «-Lang ru.pdf» тихо включал русский. Проверка
+    # по факту передачи, а не по значению: явно пустой -Lang '' – тоже
+    # ошибка, а не язык окружения.
     $chosen = $Lang.Trim().ToLowerInvariant()
     if ($chosen -notin @('en', 'ru')) {
         Write-Host (Select-Lang "-Lang requires en or ru." "Параметру -Lang нужно значение en или ru.") -ForegroundColor Red

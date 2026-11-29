@@ -84,6 +84,14 @@ include = ["gui_static*"]
 [tool.setuptools.package-data]
 "gui_static" = ["*.html", "*.js", "*.svg"]
 
+# Руководство окна: на него ссылается README. Модули проекта лежат в
+# корне, а не в пакете, поэтому package-data к docs/ не применить –
+# файл идёт в колесо как data-files (ставится в
+# <prefix>/share/doc/md-converters/). Проверяет
+# tests/test_wheel_contents.py.
+[tool.setuptools.data-files]
+"share/doc/md-converters" = ["docs/gui-guide.md"]
+
 [tool.ruff]
 line-length = 79
 

@@ -179,6 +179,11 @@ def test_parse_errors_follow_lang_given_after_them(capsys):
     (["--bogus", "x.html", "--zzz"],
      "[error] Invalid arguments: unrecognized arguments: --bogus --zzz\n",
      "[ошибка] Некорректные аргументы: не распознано: --bogus --zzz\n"),
+    (["--force=true", "x.html"],
+     "[error] Invalid arguments: argument -f/--force: ignored explicit "
+     "argument 'true'\n",
+     "[ошибка] Некорректные аргументы: флаг -f/--force не принимает "
+     "значение 'true'\n"),
 ])
 def test_argparse_reasons_are_translated(argv, en, ru, capsys):
     """Причина ошибки argparse – тоже на выбранном языке, а не только
@@ -284,6 +289,50 @@ def test_lang_after_value_flag_does_not_become_its_value(monkeypatch,
         "[error] Invalid arguments: argument --only: "
         "expected one argument\n"
     )
+
+
+@pytest.mark.parametrize("group", ["-fo", "-rfo", "-ro"])
+def test_lang_after_short_group_ending_in_value_flag(group, monkeypatch,
+                                                      capsys):
+    """«-fo --lang ru x.html»: последний флаг группы – -o, argparse
+    отдаёт ему следующий токен. Раньше split_lang сверял предыдущий
+    токен только целиком, снимал --lang, и x.html становилась папкой
+    вывода – интерактивный режим с кодом 0 вместо ошибки."""
+    monkeypatch.setattr(builtins, "input", _no_interactive)
+    assert c._main([group, "--lang", "ru", "x.html"]) == 2
+    assert capsys.readouterr().out == (
+        "[ошибка] Некорректные аргументы: флагу -o/--output нужно "
+        "значение\n"
+    )
+
+
+@pytest.mark.parametrize("argv, values, rest", [
+    (["-fo", "--lang", "ru", "a"], [], ["-fo", "--lang", "ru", "a"]),
+    (["-rfo", "--lang=ru"], [], ["-rfo", "--lang=ru"]),
+    # -o не последний: остаток токена – его значение, --lang свободен
+    (["-of", "--lang", "ru", "a"], ["ru"], ["-of", "a"]),
+    # последний символ – o, но первый -o уже забрал «fo» как значение
+    (["-ofo", "--lang", "ru"], ["ru"], ["-ofo"]),
+    (["-foout", "--lang=ru"], ["ru"], ["-foout"]),
+    (["-fo=out", "--lang", "ru"], ["ru"], ["-fo=out"]),
+    (["-fr", "--lang", "ru"], ["ru"], ["-fr"]),
+    (["--fo", "--lang", "ru"], ["ru"], ["--fo"]),
+])
+def test_split_lang_short_flag_groups(argv, values, rest):
+    """Группа коротких флагов ждёт значения, только если флаг со
+    значением в ней последний – как разбирает argparse."""
+    assert md_i18n.split_lang(argv, c._VALUE_FLAGS) == (values, rest)
+
+
+def test_lang_after_group_with_attached_value_is_taken(tmp_path, capsys):
+    """«-fo<папка> --lang ru a.html»: у -o уже есть значение, --lang –
+    флаг языка."""
+    a, out = tmp_path / "a.html", tmp_path / "out"
+    a.write_text("<p>A</p>", encoding="utf-8")
+    assert c._main([f"-fo{out}", "--lang", "ru", str(a),
+                    "--no-sandbox"]) == 0
+    assert "Конвертирую a.html ...\n" in capsys.readouterr().out
+    assert (out / "a.md").exists()
 
 
 def test_lang_after_double_dash_is_a_file_name():

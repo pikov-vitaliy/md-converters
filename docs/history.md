@@ -1018,3 +1018,16 @@ Web-GUI и сценарии ①②③ (2026-06-28) — отдельный сло
     с ней. Описание `install.ps1 -NoMenu` уточнено: пункты меню,
     добавленные прежней установкой, снимаются. В пакет npm добавлен
     `docs/gui-guide.md`: README ссылается на него.
+    Второй круг ревью Codex. Группа коротких флагов с `-o` последним
+    (`tomd -fo --lang ru a.html`) снимала `--lang`, и `a.html`
+    становилась папкой вывода: интерактивный режим и код 0 без
+    `.md`. Теперь `md_i18n._wants_value` и `wantsValue` в
+    `npm/cli.js` разбирают группу, как argparse: значения ждёт
+    флаг со значением, стоящий в группе последним; в `-ofoo` и
+    `-fo=x` значение – остаток токена. Руководство
+    `docs/gui-guide.md` попало и в колесо Python
+    (`[tool.setuptools.data-files]`, ставится в
+    `share/doc/md-converters/`; тест собирает колесо `uv build`).
+    `install.ps1 -Lang ''` – теперь ошибка проверки языка
+    (`$PSBoundParameters.ContainsKey('Lang')`), а не язык окружения.
+    Причина «ignored explicit argument» (`--force=true`) переведена.

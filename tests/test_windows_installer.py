@@ -27,8 +27,11 @@ def _section(start: str, end: str) -> str:
 
 
 def _lang(lang: str = "") -> str:
-    """Блок языка install.ps1, как при запуске с -Lang <lang>."""
-    return f"$Lang = '{lang}'\n" + _section(
+    """Блок языка install.ps1, как при запуске с -Lang <lang>; пустой
+    lang – запуск без -Lang. Блок смотрит $PSBoundParameters, поэтому
+    куску без param() параметр «передаётся» вручную."""
+    bound = f"$PSBoundParameters['Lang'] = '{lang}'\n" if lang else ""
+    return f"$Lang = '{lang}'\n" + bound + _section(
         "# --- 0) Язык", "# Скрипту нужен PowerShell 7.2+")
 
 
@@ -258,6 +261,11 @@ def test_sendto_shortcut_gets_explicit_icon_location():
     (["-Lang", "ru_RU.UTF-8", "-Menu", "-NoMenu"], None,
      "-Lang requires en or ru."),
     (["-Lang", "en-GB", "-Menu", "-NoMenu"], "ru",
+     "Параметру -Lang нужно значение en или ru."),
+    # Явно пустой -Lang '' – тоже ошибка, а не язык окружения (раньше
+    # if ($Lang) пропускал пустую строку до проверки -Menu/-NoMenu).
+    (["-Lang", "", "-Menu", "-NoMenu"], None, "-Lang requires en or ru."),
+    (["-Lang", "", "-Menu", "-NoMenu"], "ru",
      "Параметру -Lang нужно значение en или ru."),
 ])
 def test_lang_param_and_env(tmp_path, monkeypatch, args, lang_env, msg):

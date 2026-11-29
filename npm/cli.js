@@ -101,18 +101,34 @@ const TOMD_VALUE_FLAGS = new Set([
   '--max-url-mb', '--url-timeout', '--conversion-timeout',
 ]);
 
+// Отдаст ли tomd (argparse) токену tok следующий токен как значение,
+// как md_i18n._wants_value: флаг со значением целиком или группа
+// коротких флагов, где первый флаг со значением последний («-fo» –
+// -f и -o без значения). В «-ofoo», «-fofoo», «-fo=x» значение -o –
+// остаток токена.
+function wantsValue(tok) {
+  if (TOMD_VALUE_FLAGS.has(tok)) return true;
+  if (tok.length < 2 || tok[0] !== '-' || tok[1] === '-') return false;
+  for (let j = 1; j < tok.length; j++) {
+    if (tok[j] === '=') return false;
+    if (TOMD_VALUE_FLAGS.has('-' + tok[j])) return j === tok.length - 1;
+  }
+  return false;
+}
+
 // Снимает --lang X и --lang=X с аргументов (до «--») и возвращает язык
 // первого флага, без флага – null. Иначе «md-converters --lang ru» без
 // файлов ушёл бы в tomd, а не в окно. Первый флаг включается сразу:
 // ошибка в следующем уже на его языке, как у tomd (peek_lang).
 // --lang сразу после флага со значением (-o, --only…) не трогаем, как
 // md_i18n.split_lang с _VALUE_FLAGS: иначе «-o --lang ru x.md» снимал
-// флаг, и tomd принимал x.md за папку вывода.
+// флаг, и tomd принимал x.md за папку вывода. То же после группы
+// коротких флагов с -o последним (-fo, -rfo) – см. wantsValue.
 function takeLang(args) {
   let lang = null;
   for (let i = 0; i < args.length && args[i] !== '--';) {
     let v;
-    if (i > 0 && TOMD_VALUE_FLAGS.has(args[i - 1])) {
+    if (i > 0 && wantsValue(args[i - 1])) {
       i++;
       continue;
     }

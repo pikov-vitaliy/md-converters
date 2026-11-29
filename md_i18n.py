@@ -82,6 +82,26 @@ def use_lang(value: object) -> Generator[str]:
         _current.reset(token)
 
 
+def _wants_value(tok: str, value_flags: Collection[str]) -> bool:
+    """Отдаст ли argparse токену tok следующий токен как значение.
+
+    Да – флаг из value_flags целиком (-o, --only) или группа коротких
+    флагов, где первый флаг со значением стоит последним: «-fo» – это
+    -f и -o без значения. В «-ofoo», «-fofoo» и «-fo=x» значение -o –
+    остаток токена, следующий токен свободен.
+    """
+    if tok in value_flags:
+        return True
+    if len(tok) < 2 or tok[0] != "-" or tok[1] == "-":
+        return False
+    for j in range(1, len(tok)):
+        if tok[j] == "=":
+            return False
+        if "-" + tok[j] in value_flags:
+            return j == len(tok) - 1
+    return False
+
+
 def split_lang(argv: Sequence[str],
                value_flags: Collection[str] = ()) -> tuple[list[str],
                                                            list[str]]:
@@ -92,7 +112,9 @@ def split_lang(argv: Sequence[str],
     другим флагом) даёт значение "" и следующий токен не забирает.
     «--lang» сразу после флага из value_flags (-o, --only…) остаётся
     в остатке: argparse сообщит, что тому флагу нужно значение, а не
-    примет следующий токен за папку вывода.
+    примет следующий токен за папку вывода. Так же – после группы
+    коротких флагов, где флаг со значением последний (-fo, -rfo); см.
+    _wants_value.
     """
     values: list[str] = []
     rest: list[str] = []
@@ -103,7 +125,7 @@ def split_lang(argv: Sequence[str],
             rest.extend(argv[i:])
             break
         is_lang = tok == "--lang" or tok.startswith("--lang=")
-        if not is_lang or (i and argv[i - 1] in value_flags):
+        if not is_lang or (i and _wants_value(argv[i - 1], value_flags)):
             rest.append(tok)
             i += 1
             continue

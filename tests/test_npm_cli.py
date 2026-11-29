@@ -159,6 +159,33 @@ def test_lang_after_value_flag_is_not_checked(pkg, tmp_path, args):
         done.stderr
 
 
+@pytest.mark.parametrize("args", [
+    ["-fo", "--lang", "ru", "x.md"], ["-rfo", "--lang=ru", "x.md"],
+    ["-fo", "--lang", "de", "x.md"],
+])
+def test_lang_after_short_group_ending_in_value_flag(pkg, tmp_path, args):
+    """«-fo --lang ru x.md»: последний флаг группы – -o, tomd отдаст ему
+    следующий токен. Раньше обёртка снимала --lang, и tomd принимал
+    x.md за папку вывода."""
+    done = _run(pkg, tmp_path, *args)
+    assert done.returncode == 1, done.stderr
+    assert "No Python wheel found in the package" in done.stderr, \
+        done.stderr
+
+
+@pytest.mark.parametrize("args", [
+    ["-of", "--lang", "ru", "x.md"], ["-foout", "--lang=ru", "x.md"],
+    ["-ofo", "--lang", "ru", "x.md"],
+])
+def test_lang_after_group_with_attached_value_is_taken(pkg, tmp_path,
+                                                       args):
+    """У -o уже есть значение в той же группе – --lang снова флаг
+    обёртки."""
+    done = _run(pkg, tmp_path, *args)
+    assert done.returncode == 1, done.stderr
+    assert "В пакете нет колеса Python" in done.stderr, done.stderr
+
+
 def test_lang_after_flag_value_is_taken(pkg, tmp_path):
     """После «-o out» --lang снова флаг обёртки."""
     done = _run(pkg, tmp_path, "-o", "out", "--lang", "ru", "x.md")
